@@ -88,6 +88,7 @@ letting it talk.
 | `/superego off\|watch\|plan\|steer` | Change mode for this session |
 | `/superego model <provider/id>` | Set the overseer (saved to the config) |
 | `/superego goal [text]` | Show the goal the overseer judges against, or replace it |
+| `/superego tell <text>` | Send the overseer a message (the worker does not see it); a review follows at the next turn boundary |
 | `/superego review` | Force a review at the next turn boundary |
 | `/superego why [n]` | Last n verdicts from the audit log |
 | `/superego panel` | Show or hide the live panel |

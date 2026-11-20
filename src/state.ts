@@ -2,7 +2,7 @@
 
 import type {ConvMessage} from "./conversation.ts";
 import {type DigestOptions, digestTurn, elideMiddle, type ToolResult, type TurnMessage} from "./digest.ts";
-import {goalMessage, goalReplacedMessage, promptMessage} from "./prompt.ts";
+import {goalMessage, goalReplacedMessage, humanNoteMessage, promptMessage} from "./prompt.ts";
 import {type TurnFeatures, turnFeatures} from "./triggers.ts";
 
 export const CUSTOM_TYPE = "superego";
@@ -13,6 +13,8 @@ export const FEATURES_CAP = 32;
 /** Data of a `custom` session entry with customType "superego". Not sent to the model. */
 export type EntryData =
 	| {kind: "goal"; text: string}
+	/** /superego tell: a message from the human to the overseer. */
+	| {kind: "tell"; text: string}
 	| {
 			kind: "brief";
 			/** The brief as sent to the worker (without the prefix); empty when the call failed. */
@@ -150,6 +152,12 @@ export function setGoal(s: State, text: string): void {
 	s.conversation.push({role: "user", text: goalReplacedMessage(s.goalBase, s.turn)});
 }
 
+/** A message from the human to the overseer (/superego tell <text>). The goal is unchanged. */
+export function addHumanNote(s: State, text: string): void {
+	const t = text.trim();
+	if (t) s.conversation.push({role: "user", text: humanNoteMessage(t, s.turn)});
+}
+
 /** The goal as the overseer sees it: base plus later prompts, dropping the oldest later ones past the cap. */
 export function goalText(s: State, cap = GOAL_CAP): string {
 	const base = elideMiddle(s.goalBase, cap);
@@ -187,6 +195,10 @@ function insertBrief(s: State): void {
 export function applyEntry(s: State, data: EntryData): void {
 	if (data.kind === "goal") {
 		setGoal(s, data.text);
+		return;
+	}
+	if (data.kind === "tell") {
+		addHumanNote(s, data.text);
 		return;
 	}
 	if (data.kind === "brief") {
@@ -240,7 +252,7 @@ export function promptText(content: unknown): string {
 function isEntryData(v: unknown): v is EntryData {
 	if (!v || typeof v !== "object") return false;
 	const k = (v as {kind?: unknown}).kind;
-	if (k === "goal") return typeof (v as {text?: unknown}).text === "string";
+	if (k === "goal" || k === "tell") return typeof (v as {text?: unknown}).text === "string";
 	if (k === "brief") return typeof (v as {brief?: unknown}).brief === "string";
 	if (k === "review") return typeof (v as {turn?: unknown}).turn === "number";
 	return false;

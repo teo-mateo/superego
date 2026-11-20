@@ -96,6 +96,11 @@ export function promptMessage(text: string, beforeTurn: number): string {
 	return `NEW INSTRUCTION FROM THE HUMAN (before turn ${beforeTurn}):\n${text}`;
 }
 
+/** /superego tell <text>: the human talking to the overseer; the worker never sees it. */
+export function humanNoteMessage(text: string, atTurn: number): string {
+	return `MESSAGE FROM THE HUMAN TO YOU, THE SUPERVISOR (at turn ${atTurn}; the worker has not seen it):\n${text}`;
+}
+
 /** /superego goal <text>. */
 export function goalReplacedMessage(text: string, atTurn: number): string {
 	return `THE HUMAN REPLACED THE GOAL (at turn ${atTurn}):\n${text}`;

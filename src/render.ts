@@ -19,6 +19,7 @@ const pct = (c: number | undefined) => (typeof c === "number" ? c.toFixed(2) : "
 /** Card for one superego entry, or undefined when `show` hides it. */
 export function verdictCard(data: EntryData, show: ShowVerdicts, minConfidence: number): Card | undefined {
 	if (data.kind === "goal") return {head: "◉ superego · goal set", tone: "dim", body: [data.text]};
+	if (data.kind === "tell") return {head: `◉ superego · you told the overseer: ${q(data.text, 80)}`, tone: "dim", body: [data.text]};
 	if (data.kind === "brief") {
 		// A delivered brief is drawn by the message renderer.
 		if (data.sent || show === "off") return undefined;

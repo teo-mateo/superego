@@ -6,7 +6,7 @@ import type {Config} from "./config.ts";
 import type {DigestOptions, ToolResult, TurnMessage} from "./digest.ts";
 import {COMPLETION_QUESTION} from "./prompt.ts";
 import {type CallOverseer, runReview} from "./review.ts";
-import {addPrompt, applyEntry, type BranchEntry, CUSTOM_TYPE, newState, recordTurn, setGoal, type State} from "./state.ts";
+import {addPrompt, applyEntry, type BranchEntry, CUSTOM_TYPE, newState, recordTurn, addHumanNote, setGoal, type State} from "./state.ts";
 import {evaluateTriggers, TRIGGER_EXTRAS} from "./triggers.ts";
 
 export interface ReplayEvent {
@@ -152,6 +152,9 @@ export async function replay(entries: readonly BranchEntry[], config: Config, d:
 			if (data?.kind === "goal" && typeof data.text === "string") {
 				await finish();
 				setGoal(state, data.text);
+			} else if (data?.kind === "tell" && typeof data.text === "string") {
+				await finish();
+				addHumanNote(state, data.text);
 			}
 			// Recorded reviews are ignored: the replay judges afresh.
 		}

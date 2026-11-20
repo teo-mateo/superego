@@ -15,7 +15,7 @@ import {judge, type JudgeTools, overseerContextWindow} from "./src/judge.ts";
 import {READ_TOOLS, runReadTool, toolCallLabel} from "./src/tools.ts";
 import {nextMode, PLAIN_KIT, SuperegoPanel} from "./src/panel.ts";
 import {type SteerDetails, steerBlock, verdictCard} from "./src/render.ts";
-import {addPrompt, applyEntry, CUSTOM_TYPE, type EntryData, goalText, newState, promptText, rebuildState, recordTurn, setGoal, type State} from "./src/state.ts";
+import {addHumanNote, addPrompt, applyEntry, CUSTOM_TYPE, type EntryData, goalText, newState, promptText, rebuildState, recordTurn, setGoal, type State} from "./src/state.ts";
 import {evaluateTriggers, TRIGGER_EXTRAS, type Trigger} from "./src/triggers.ts";
 import {decide} from "./src/policy.ts";
 import {COMPLETION_QUESTION, COMPLETION_TOOLS_NOTE, goalMessage, SYSTEM_PROMPT} from "./src/prompt.ts";
@@ -33,7 +33,7 @@ export const WORKER_NOTE =
 /** Turns sent in full to a completion check that has the workspace diff. */
 export const COMPLETION_FULL_TURNS = 12;
 
-export const SUBCOMMANDS = ["off", "watch", "plan", "steer", "model", "goal", "review", "why", "panel", "pause", "resume"];
+export const SUBCOMMANDS = ["off", "watch", "plan", "steer", "model", "goal", "tell", "review", "why", "panel", "pause", "resume"];
 export const PANEL_SHORTCUT = "alt+s";
 
 /** pi-tui exists only inside pi (a virtual module); tests run without it. */
@@ -405,6 +405,14 @@ export default async function superego(pi: ExtensionAPI) {
 				pi.appendEntry(CUSTOM_TYPE, {kind: "goal", text: arg} satisfies EntryData);
 				return "superego: goal replaced";
 			}
+			case "tell": {
+				if (!arg) return "superego: usage: /superego tell <message for the overseer>";
+				addHumanNote(state, arg);
+				pi.appendEntry(CUSTOM_TYPE, {kind: "tell", text: arg} satisfies EntryData);
+				if (mode === "off") return "superego: message recorded; superego is off, so the overseer reads it once you turn it on";
+				manualPending = true;
+				return "superego: message sent; the overseer reads it at the next turn boundary";
+			}
 			case "review":
 				if (mode === "off") return "superego is off; turn it on with /superego watch";
 				manualPending = true;
@@ -423,7 +431,7 @@ export default async function superego(pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand("superego", {
-		description: "superego overseer: status, off|watch|plan|steer, model <p/id>, goal [text], review, why [n], panel, pause, resume",
+		description: "superego overseer: status, off|watch|plan|steer, model <p/id>, goal [text], tell <msg>, review, why [n], panel, pause, resume",
 		getArgumentCompletions: (prefix: string) => {
 			const items = SUBCOMMANDS.filter((c) => c.startsWith(prefix.trim())).map((c) => ({value: c, label: c}));
 			return items.length ? items : null;

@@ -540,6 +540,24 @@ describe("/superego command", () => {
 		expect(r.entries[0].data.trigger).toBe("manual");
 	});
 
+	test("tell: reaches the overseer before the next review, persisted, goal unchanged", async () => {
+		const {ext, ctx, p, requests} = await setup({model: "cloud/overseer"}, "watch");
+		expect(await ext.command("tell", ctx)).toContain("usage");
+		await p.emit("turn_end", turn(1, "ls", "a"), ctx);
+		expect(await ext.command("tell  the flaky test in ci.yml is known, ignore it ", ctx)).toBe("superego: message sent; the overseer reads it at the next turn boundary");
+		expect(goalText(ext.state)).toBe("Fix the parser");
+		expect(p.appended).toEqual([{customType: "superego", data: {kind: "tell", text: "the flaky test in ci.yml is known, ignore it"}}]);
+		const r: any = await p.emit("turn_end", turn(2, "ls", "b"), ctx);
+		expect(r.entries[0].data.trigger).toBe("manual");
+		expect(requests[0].messages.map((m: any) => m.content.split?.("\n")[0])).toEqual([
+			"GOAL (from the human, at the start of the session):",
+			"MESSAGE FROM THE HUMAN TO YOU, THE SUPERVISOR (at turn 1; the worker has not seen it):",
+			expect.stringContaining("REVIEW 1"),
+		]);
+		const off = await setup();
+		expect(await off.ext.command("tell hi", off.ctx)).toContain("superego is off");
+	});
+
 	test("why: lists this session's reviews", async () => {
 		const {ext, ctx, p} = await setup({model: "cloud/overseer"}, "watch");
 		expect(await ext.command("why", ctx)).toBe("superego: no reviews in this session yet.");

@@ -2,7 +2,7 @@ import {describe, expect, test} from "bun:test";
 
 import {conversationHash} from "../src/conversation.ts";
 import {DIGEST_DEFAULTS, type DigestOptions} from "../src/digest.ts";
-import {addPrompt, applyEntry, type BranchEntry, CUSTOM_TYPE, goalText, newState, rebuildState, recordTurn, setGoal} from "../src/state.ts";
+import {addHumanNote, addPrompt, applyEntry, type BranchEntry, CUSTOM_TYPE, goalText, newState, rebuildState, recordTurn, setGoal} from "../src/state.ts";
 
 const D: DigestOptions = {...DIGEST_DEFAULTS, sendToolResults: true, redactPaths: [], cwd: "/proj"};
 
@@ -50,6 +50,28 @@ describe("goal tracking", () => {
 			"THE HUMAN REPLACED THE GOAL (at turn 0):",
 			"NEW INSTRUCTION FROM THE HUMAN (before turn 1):",
 		]);
+	});
+});
+
+describe("tell", () => {
+	test("adds a message to the conversation, leaves the goal alone, and rebuilds the same", () => {
+		const live = newState();
+		addPrompt(live, "Fix the parser");
+		recordTurn(live, {content: [{type: "text", text: "ok"}]}, [], D);
+		addHumanNote(live, "  skip the docs  ");
+		addHumanNote(live, "   ");
+		expect(goalText(live)).toBe("Fix the parser");
+		expect(live.conversation.at(-1)).toEqual({role: "user", text: "MESSAGE FROM THE HUMAN TO YOU, THE SUPERVISOR (at turn 1; the worker has not seen it):\nskip the docs"});
+		expect(live.conversation.length).toBe(2);
+		const rebuilt = rebuildState(
+			[
+				{type: "message", message: {role: "user", content: "Fix the parser"}},
+				{type: "message", message: {role: "assistant", content: [{type: "text", text: "ok"}]}},
+				{type: "custom", customType: CUSTOM_TYPE, data: {kind: "tell", text: "skip the docs"}},
+			],
+			D,
+		);
+		expect(rebuilt.conversation).toEqual(live.conversation);
 	});
 });
 
