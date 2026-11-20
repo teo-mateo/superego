@@ -136,7 +136,7 @@ interactive TUI; in print or RPC mode the command only says so.
   `no-progress`, `context-pressure`, `post-steer` (check a steer landed), `manual`, plus a
   `cooldown`.
 - **Verdict**: `{action: continue|steer|abort, problem, confidence, reason, message, notes}`.
-  `problem` must be one of looping, drifting, shrinking, early-victory, wrong-belief, harmful.
+  `problem` must be one of looping, stuck, drifting, shrinking, early-victory, wrong-belief, harmful, or superego-request (passing on something you asked for with `/superego tell`).
   A steer that names no problem, or is under `minConfidence` (0.7), is recorded only.
 - **Policy**: at most `maxSteers` (25) steers and `maxNudges` (2) nudges per session; a steer
   identical to the previous one is suppressed (twice in a row tells you the worker is not

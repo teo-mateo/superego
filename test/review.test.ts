@@ -23,6 +23,12 @@ describe("runReview", () => {
 		expect(r.data.wouldSteer).toBe(false);
 	});
 
+	test("a superego-request steer (relaying the human) is actionable", async () => {
+		const r = await runReview(setup(), DEFAULTS, {trigger: "cadence", fired: ["cadence"], mode: "watch"}, reply({action: "steer", problem: "superego-request", confidence: 0.9, message: "State the goal first."}));
+		expect(r.actionable).toBe(true);
+		expect(r.data.problem).toBe("superego-request");
+	});
+
 	test("actionable steer above the bar; below the bar is not", async () => {
 		const ok = await runReview(setup(), DEFAULTS, {trigger: "cadence", fired: [], mode: "watch"}, reply({action: "steer", problem: "looping", confidence: 0.9, message: "m"}));
 		expect(ok.actionable).toBe(true);

@@ -2,7 +2,7 @@
 
 export type Action = "continue" | "steer" | "abort";
 
-export const PROBLEMS = ["looping", "stuck", "drifting", "shrinking", "early-victory", "wrong-belief", "harmful", "none"] as const;
+export const PROBLEMS = ["looping", "stuck", "drifting", "shrinking", "early-victory", "wrong-belief", "harmful", "superego-request", "none"] as const;
 
 export interface Verdict {
 	action: Action;

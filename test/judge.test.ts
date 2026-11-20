@@ -197,7 +197,7 @@ describe("prompt", () => {
 		expect(reviewMessage({...R, previous: {action: "steer", turn: 9, delivered: false}})).toContain("YOUR PREVIOUS VERDICT (turn 9): steer, NOT delivered: the worker has not seen it");
 		expect(reviewMessage({...R, previous: {action: "steer", turn: 9, delivered: true}})).toContain("YOUR PREVIOUS VERDICT (turn 9): steer, delivered to the worker");
 		expect(reviewMessage(R)).not.toContain("PREVIOUS VERDICT");
-		expect(SYSTEM_PROMPT).toContain('"problem":"looping|stuck|drifting|shrinking|early-victory|wrong-belief|harmful|none"');
+		expect(SYSTEM_PROMPT).toContain('"problem":"looping|stuck|drifting|shrinking|early-victory|wrong-belief|harmful|superego-request|none"');
 	});
 
 	test("human messages are labelled", () => {
