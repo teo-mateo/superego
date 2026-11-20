@@ -101,6 +101,16 @@ export function humanNoteMessage(text: string, atTurn: number): string {
 	return `MESSAGE FROM THE HUMAN TO YOU, THE SUPERVISOR (at turn ${atTurn}; the worker has not seen it):\n${text}`;
 }
 
+/** First message after /superego compact: what the overseer keeps of the dropped history. */
+export function compactedMessage(atTurn: number, goal: string, notes: string, steers: number): string {
+	return [
+		`THE HUMAN COMPACTED THIS CONVERSATION (at turn ${atTurn}). Earlier reviews were dropped; what follows is what you keep.`,
+		`GOAL (with the human's later instructions):\n${goal || "(none captured)"}`,
+		`YOUR CHECKLIST FROM YOUR LAST REVIEW:\n${notes || "(none yet)"}`,
+		`STEERS AND NUDGES DELIVERED SO FAR: ${steers}`,
+	].join("\n\n");
+}
+
 /** /superego goal <text>. */
 export function goalReplacedMessage(text: string, atTurn: number): string {
 	return `THE HUMAN REPLACED THE GOAL (at turn ${atTurn}):\n${text}`;

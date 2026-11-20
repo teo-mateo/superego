@@ -2,7 +2,7 @@ import {describe, expect, test} from "bun:test";
 
 import {conversationHash} from "../src/conversation.ts";
 import {DIGEST_DEFAULTS, type DigestOptions} from "../src/digest.ts";
-import {addHumanNote, addPrompt, applyEntry, type BranchEntry, CUSTOM_TYPE, goalText, newState, rebuildState, recordTurn, setGoal} from "../src/state.ts";
+import {addHumanNote, addPrompt, applyEntry, compactConversation, type BranchEntry, CUSTOM_TYPE, goalText, newState, rebuildState, recordTurn, setGoal} from "../src/state.ts";
 
 const D: DigestOptions = {...DIGEST_DEFAULTS, sendToolResults: true, redactPaths: [], cwd: "/proj"};
 
@@ -72,6 +72,60 @@ describe("tell", () => {
 			D,
 		);
 		expect(rebuilt.conversation).toEqual(live.conversation);
+	});
+});
+
+describe("compact", () => {
+	const review = (turn: number, notes: string) => ({kind: "review" as const, turn, trigger: "cadence", action: "continue", steered: false, notes, request: `REQ-${turn}`, reply: `REPLY-${turn}`});
+	const live = () => {
+		const s = newState();
+		addPrompt(s, "Fix the parser");
+		for (let t = 1; t <= 3; t++) {
+			recordTurn(s, {content: [{type: "text", text: `t${t}`}]}, [], D);
+			applyEntry(s, review(t, `N${t}`));
+		}
+		addHumanNote(s, "ignore ci");
+		return s;
+	};
+
+	test("keeps the summary, the last n exchanges and what came after them", () => {
+		const s = live();
+		compactConversation(s, 2);
+		expect(s.conversation.map((m) => m.text.split("\n")[0])).toEqual([
+			"THE HUMAN COMPACTED THIS CONVERSATION (at turn 3). Earlier reviews were dropped; what follows is what you keep.",
+			"REQ-2",
+			"REPLY-2",
+			"REQ-3",
+			"REPLY-3",
+			"MESSAGE FROM THE HUMAN TO YOU, THE SUPERVISOR (at turn 3; the worker has not seen it):",
+		]);
+		expect(s.conversation[0].text).toContain("Fix the parser");
+		expect(s.conversation[0].text).toContain("N3");
+		expect(s.reviews).toBe(3);
+	});
+
+	test("keep 0 (reset) keeps only the summary and later human messages; keep past the start keeps all", () => {
+		const a = live();
+		compactConversation(a, 0);
+		expect(a.conversation.length).toBe(2);
+		const b = live();
+		const n = b.conversation.length;
+		compactConversation(b, 50);
+		expect(b.conversation.length).toBe(n + 1);
+		expect(b.conversation[1].text).toContain("GOAL (from the human");
+	});
+
+	test("rebuild reproduces a compacted conversation", () => {
+		const s = live();
+		compactConversation(s, 1);
+		const branch: BranchEntry[] = [{type: "message", message: {role: "user", content: "Fix the parser"}}];
+		for (let t = 1; t <= 3; t++) {
+			branch.push({type: "message", message: {role: "assistant", content: [{type: "text", text: `t${t}`}]}});
+			branch.push({type: "custom", customType: CUSTOM_TYPE, data: review(t, `N${t}`)});
+		}
+		branch.push({type: "custom", customType: CUSTOM_TYPE, data: {kind: "tell", text: "ignore ci"}});
+		branch.push({type: "custom", customType: CUSTOM_TYPE, data: {kind: "compact", keep: 1}});
+		expect(rebuildState(branch, D).conversation).toEqual(s.conversation);
 	});
 });
 

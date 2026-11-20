@@ -89,6 +89,8 @@ letting it talk.
 | `/superego model <provider/id>` | Set the overseer (saved to the config) |
 | `/superego goal [text]` | Show the goal the overseer judges against, or replace it |
 | `/superego tell <text>` | Send the overseer a message (the worker does not see it); a review follows at the next turn boundary |
+| `/superego compact [n]` | Restart the overseer's conversation from a summary (goal, its checklist, steer count) plus its last n reviews (default 5); counters and spend stay |
+| `/superego reset` | Same as `compact 0`: only the summary is kept |
 | `/superego review` | Force a review at the next turn boundary |
 | `/superego why [n]` | Last n verdicts from the audit log |
 | `/superego panel` | Show or hide the live panel |

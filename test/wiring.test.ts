@@ -558,6 +558,21 @@ describe("/superego command", () => {
 		expect(await off.ext.command("tell hi", off.ctx)).toContain("superego is off");
 	});
 
+	test("compact and reset: shrink the overseer conversation, persisted, audited; next review builds on it", async () => {
+		const {ext, ctx, p, requests} = await setup({model: "cloud/overseer"}, "watch");
+		expect(await ext.command("compact x", ctx)).toContain("usage");
+		for (let i = 1; i <= 18; i++) await p.emit("turn_end", turn(i, `cat f${i}`, "ok"), ctx);
+		expect(ext.state.reviews).toBe(3);
+		expect(await ext.command("compact 1", ctx)).toMatch(/^superego: overseer context compacted, kept the last 1 review: 7 → 3 messages/);
+		expect(p.appended.at(-1)).toEqual({customType: "superego", data: {kind: "compact", keep: 1}});
+		expect(auditLines().at(-1)).toMatchObject({kind: "compact", keep: 1, turn: 18, fromMessages: 7, toMessages: 3});
+		for (let i = 19; i <= 24; i++) await p.emit("turn_end", turn(i, `cat f${i}`, "ok"), ctx);
+		expect(requests.at(-1)!.messages.length).toBe(4);
+		expect(requests.at(-1)!.messages[0].content).toContain("THE HUMAN COMPACTED THIS CONVERSATION (at turn 18)");
+		expect(await ext.command("reset", ctx)).toMatch(/reset to goal and checklist: 5 → 1 messages/);
+		expect(ext.state.reviews).toBe(4);
+	});
+
 	test("why: lists this session's reviews", async () => {
 		const {ext, ctx, p} = await setup({model: "cloud/overseer"}, "watch");
 		expect(await ext.command("why", ctx)).toBe("superego: no reviews in this session yet.");

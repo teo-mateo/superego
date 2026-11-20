@@ -16,6 +16,7 @@ export interface AuditBase {
 export type AuditEvent =
 	| {kind: "start"; reason: string; warnings: string[]; convHash?: string; exchanges?: number; pendingTurns?: number}
 	| {kind: "mode"; from: Mode; to: Mode; why: string}
+	| {kind: "compact"; keep: number; turn: number; fromMessages: number; toMessages: number; fromChars: number; toChars: number}
 	/** Per-turn line. Written only when auditDigests is on; `digest` holds the text. */
 	| {kind: "turn"; turn: number; digestChars: number; pendingTurns: number; pendingChars: number; digest: string}
 	| {kind: "review"; [k: string]: unknown};

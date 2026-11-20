@@ -10,12 +10,12 @@ import type {ExtensionAPI} from "@earendil-works/pi-coding-agent";
 import {type AuditBase, type AuditEvent, appendAudit, auditLine, tailAudit} from "./src/audit.ts";
 import {type Config, loadConfig, type Mode, resolveMode, saveConfig, splitModel} from "./src/config.ts";
 import {DIGEST_DEFAULTS, type DigestOptions} from "./src/digest.ts";
-import {conversationHash, exchangeCount} from "./src/conversation.ts";
+import {conversationChars, conversationHash, exchangeCount} from "./src/conversation.ts";
 import {judge, type JudgeTools, overseerContextWindow} from "./src/judge.ts";
 import {READ_TOOLS, runReadTool, toolCallLabel} from "./src/tools.ts";
 import {nextMode, PLAIN_KIT, SuperegoPanel} from "./src/panel.ts";
 import {type SteerDetails, steerBlock, verdictCard} from "./src/render.ts";
-import {addHumanNote, addPrompt, applyEntry, CUSTOM_TYPE, type EntryData, goalText, newState, promptText, rebuildState, recordTurn, setGoal, type State} from "./src/state.ts";
+import {addHumanNote, addPrompt, applyEntry, compactConversation, CUSTOM_TYPE, type EntryData, goalText, newState, promptText, rebuildState, recordTurn, setGoal, type State} from "./src/state.ts";
 import {evaluateTriggers, TRIGGER_EXTRAS, type Trigger} from "./src/triggers.ts";
 import {decide} from "./src/policy.ts";
 import {COMPLETION_QUESTION, COMPLETION_TOOLS_NOTE, goalMessage, SYSTEM_PROMPT} from "./src/prompt.ts";
@@ -33,7 +33,8 @@ export const WORKER_NOTE =
 /** Turns sent in full to a completion check that has the workspace diff. */
 export const COMPLETION_FULL_TURNS = 12;
 
-export const SUBCOMMANDS = ["off", "watch", "plan", "steer", "model", "goal", "tell", "review", "why", "panel", "pause", "resume"];
+export const COMPACT_KEEP = 5;
+export const SUBCOMMANDS = ["off", "watch", "plan", "steer", "model", "goal", "tell", "compact", "reset", "review", "why", "panel", "pause", "resume"];
 export const PANEL_SHORTCUT = "alt+s";
 
 /** pi-tui exists only inside pi (a virtual module); tests run without it. */
@@ -413,6 +414,19 @@ export default async function superego(pi: ExtensionAPI) {
 				manualPending = true;
 				return "superego: message sent; the overseer reads it at the next turn boundary";
 			}
+			case "compact":
+			case "reset": {
+				const keep = sub === "reset" ? 0 : arg ? Number.parseInt(arg, 10) : COMPACT_KEEP;
+				if (!Number.isInteger(keep) || keep < 0) return `superego: usage: /superego compact [reviews to keep, default ${COMPACT_KEEP}] | /superego reset`;
+				const before = {messages: state.conversation.length, chars: conversationChars(state.conversation)};
+				if (!before.messages) return "superego: the overseer conversation is empty; nothing to compact";
+				compactConversation(state, keep);
+				pi.appendEntry(CUSTOM_TYPE, {kind: "compact", keep} satisfies EntryData);
+				const after = {messages: state.conversation.length, chars: conversationChars(state.conversation)};
+				audit({kind: "compact", keep, turn: state.turn, fromMessages: before.messages, toMessages: after.messages, fromChars: before.chars, toChars: after.chars});
+				const k = (n: number) => `${Math.round(n / 1000)}k chars`;
+				return `superego: overseer context ${keep ? `compacted, kept the last ${keep} review${keep === 1 ? "" : "s"}` : "reset to goal and checklist"}: ${before.messages} → ${after.messages} messages, ${k(before.chars)} → ${k(after.chars)}`;
+			}
 			case "review":
 				if (mode === "off") return "superego is off; turn it on with /superego watch";
 				manualPending = true;
@@ -431,7 +445,7 @@ export default async function superego(pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand("superego", {
-		description: "superego overseer: status, off|watch|plan|steer, model <p/id>, goal [text], tell <msg>, review, why [n], panel, pause, resume",
+		description: "superego overseer: status, off|watch|plan|steer, model <p/id>, goal [text], tell <msg>, compact [n], reset, review, why [n], panel, pause, resume",
 		getArgumentCompletions: (prefix: string) => {
 			const items = SUBCOMMANDS.filter((c) => c.startsWith(prefix.trim())).map((c) => ({value: c, label: c}));
 			return items.length ? items : null;

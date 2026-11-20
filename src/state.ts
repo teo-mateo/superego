@@ -2,7 +2,7 @@
 
 import type {ConvMessage} from "./conversation.ts";
 import {type DigestOptions, digestTurn, elideMiddle, type ToolResult, type TurnMessage} from "./digest.ts";
-import {goalMessage, goalReplacedMessage, humanNoteMessage, promptMessage} from "./prompt.ts";
+import {compactedMessage, goalMessage, goalReplacedMessage, humanNoteMessage, promptMessage} from "./prompt.ts";
 import {type TurnFeatures, turnFeatures} from "./triggers.ts";
 
 export const CUSTOM_TYPE = "superego";
@@ -15,6 +15,8 @@ export type EntryData =
 	| {kind: "goal"; text: string}
 	/** /superego tell: a message from the human to the overseer. */
 	| {kind: "tell"; text: string}
+	/** /superego compact [keep] and /superego reset (keep 0). */
+	| {kind: "compact"; keep: number}
 	| {
 			kind: "brief";
 			/** The brief as sent to the worker (without the prefix); empty when the call failed. */
@@ -158,6 +160,22 @@ export function addHumanNote(s: State, text: string): void {
 	if (t) s.conversation.push({role: "user", text: humanNoteMessage(t, s.turn)});
 }
 
+/**
+ * Restart the overseer conversation from one summary message (goal, checklist, steer count),
+ * then the last `keep` exchanges and everything after them. Counters, spend and pending turns
+ * are kept. Deterministic, so rebuild reproduces it from the entry.
+ */
+export function compactConversation(s: State, keep: number): void {
+	const c = s.conversation;
+	const assistants = c.flatMap((m, i) => (m.role === "assistant" ? [i] : []));
+	const k = Math.max(0, Math.floor(keep));
+	// Keep from the request of the k-th last exchange, or just what came after the last one.
+	const from = k === 0 ? (assistants.at(-1) ?? -1) + 1 : k >= assistants.length ? 0 : assistants[assistants.length - k] - 1;
+	const kept = c.slice(from);
+	s.conversation = [{role: "user", text: compactedMessage(s.turn, goalText(s), s.notes, s.steers + s.nudges)}, ...kept];
+	if (s.brief) s.brief.inserted = true;
+}
+
 /** The goal as the overseer sees it: base plus later prompts, dropping the oldest later ones past the cap. */
 export function goalText(s: State, cap = GOAL_CAP): string {
 	const base = elideMiddle(s.goalBase, cap);
@@ -199,6 +217,10 @@ export function applyEntry(s: State, data: EntryData): void {
 	}
 	if (data.kind === "tell") {
 		addHumanNote(s, data.text);
+		return;
+	}
+	if (data.kind === "compact") {
+		compactConversation(s, data.keep);
 		return;
 	}
 	if (data.kind === "brief") {
@@ -253,6 +275,7 @@ function isEntryData(v: unknown): v is EntryData {
 	if (!v || typeof v !== "object") return false;
 	const k = (v as {kind?: unknown}).kind;
 	if (k === "goal" || k === "tell") return typeof (v as {text?: unknown}).text === "string";
+	if (k === "compact") return typeof (v as {keep?: unknown}).keep === "number";
 	if (k === "brief") return typeof (v as {brief?: unknown}).brief === "string";
 	if (k === "review") return typeof (v as {turn?: unknown}).turn === "number";
 	return false;
