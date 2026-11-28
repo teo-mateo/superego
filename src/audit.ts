@@ -19,7 +19,8 @@ export type AuditEvent =
 	| {kind: "compact"; keep: number; turn: number; fromMessages: number; toMessages: number; fromChars: number; toChars: number}
 	/** Per-turn line. Written only when auditDigests is on; `digest` holds the text. */
 	| {kind: "turn"; turn: number; digestChars: number; pendingTurns: number; pendingChars: number; digest: string}
-	| {kind: "review"; [k: string]: unknown};
+	| {kind: "review"; [k: string]: unknown}
+	| {kind: "chat"; [k: string]: unknown};
 
 export type AuditLine = {t: string} & AuditBase & AuditEvent;
 

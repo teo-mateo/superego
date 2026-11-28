@@ -155,6 +155,11 @@ export async function replay(entries: readonly BranchEntry[], config: Config, d:
 			} else if (data?.kind === "tell" && typeof data.text === "string") {
 				await finish();
 				addHumanNote(state, data.text);
+			} else if (data?.kind === "chat" && typeof data.text === "string") {
+				// The replay's conversation differs from the live one, so the recorded answer would not
+				// fit; what the human said still shapes the reviews, so it goes in as a message.
+				await finish();
+				addHumanNote(state, data.text);
 			} else if (data?.kind === "compact" && typeof (data as {keep?: unknown}).keep === "number") {
 				await finish();
 				compactConversation(state, (data as {keep: number}).keep);

@@ -35,6 +35,24 @@ export type EntryData =
 			toolCalls?: string[];
 	  }
 	| {
+			/** The human chatting with the overseer (panel chat, /superego chat). Never reaches the worker. */
+			kind: "chat";
+			/** Superego's turn count when the human asked; the turns up to it went with the message. */
+			turn: number;
+			/** What the human said. */
+			text: string;
+			/** The exact chat message sent to the overseer. */
+			request?: string;
+			/** The overseer's answer. Set only when it returned text without a provider error. */
+			reply?: string;
+			/** The answer asked for something to be passed on at the next review (CHAT_DELIVER_MARK). */
+			deliver?: boolean;
+			costUsd?: number;
+			ms?: number;
+			error?: string;
+			toolCalls?: string[];
+	  }
+	| {
 			kind: "review";
 			turn: number;
 			trigger: string;
@@ -70,6 +88,10 @@ export type EntryData =
 export type TimelineEvent = Extract<EntryData, {kind: "brief" | "review"}>;
 export const TIMELINE_CAP = 200;
 
+/** A chat exchange, the entry object itself (like TimelineEvent). */
+export type ChatEvent = Extract<EntryData, {kind: "chat"}>;
+export const CHATS_CAP = 100;
+
 export interface State {
 	/** First human prompt, or the text set with /superego goal. */
 	goalBase: string;
@@ -103,6 +125,8 @@ export interface State {
 	lastVerdict?: {action: string; turn: number; delivered: boolean};
 	/** Briefs and reviews, oldest first, for the panel (at most TIMELINE_CAP). */
 	timeline: TimelineEvent[];
+	/** Chat exchanges with the human, oldest first, for the panel (at most CHATS_CAP). */
+	chats: ChatEvent[];
 	/** The brief the worker received, if one was sent. */
 	briefText?: string;
 }
@@ -125,6 +149,7 @@ export function newState(): State {
 		spendUsd: 0,
 		lastReviewTurn: 0,
 		timeline: [],
+		chats: [],
 	};
 }
 
@@ -223,6 +248,19 @@ export function applyEntry(s: State, data: EntryData): void {
 		compactConversation(s, data.keep);
 		return;
 	}
+	if (data.kind === "chat") {
+		s.chats.push(data);
+		if (s.chats.length > CHATS_CAP) s.chats.splice(0, s.chats.length - CHATS_CAP);
+		if (typeof data.costUsd === "number" && Number.isFinite(data.costUsd)) s.spendUsd += data.costUsd;
+		// An answered chat is an exchange like a review: the turns it carried count as seen. It is
+		// not a review: counters, notes, the last verdict and the review cadence stay as they are.
+		if (typeof data.request === "string" && typeof data.reply === "string" && data.reply) {
+			s.conversation.push({role: "user", text: data.request}, {role: "assistant", text: data.reply});
+			s.lastExchangeTurn = Math.max(s.lastExchangeTurn, data.turn);
+			s.pending = s.pending.filter((p) => p.turn > data.turn);
+		}
+		return;
+	}
 	if (data.kind === "brief") {
 		addTimeline(s, data);
 		if (data.sent && data.brief) s.briefText = data.brief;
@@ -278,6 +316,7 @@ function isEntryData(v: unknown): v is EntryData {
 	if (k === "compact") return typeof (v as {keep?: unknown}).keep === "number";
 	if (k === "brief") return typeof (v as {brief?: unknown}).brief === "string";
 	if (k === "review") return typeof (v as {turn?: unknown}).turn === "number";
+	if (k === "chat") return typeof (v as {turn?: unknown}).turn === "number" && typeof (v as {text?: unknown}).text === "string";
 	return false;
 }
 

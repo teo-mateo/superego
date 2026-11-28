@@ -5,7 +5,7 @@ import type {Config, Mode} from "./config.ts";
 import {budgetChars, type ConvMessage, conversationChars, conversationHash, exchangeCount, fitRequest} from "./conversation.ts";
 import type {JudgeResult} from "./judge.ts";
 import {compactDigest} from "./digest.ts";
-import {SYSTEM_PROMPT} from "./prompt.ts";
+import {chatAnswer, chatMessage, SYSTEM_PROMPT} from "./prompt.ts";
 import {toolCallLabel} from "./tools.ts";
 import {applyEntry, type EntryData, type State} from "./state.ts";
 import {parseVerdict, type Verdict} from "./verdict.ts";
@@ -140,4 +140,83 @@ export function markSteered(state: State, data: ReviewEntry, nudge = false): voi
 	}
 	if (data.message) state.lastSteer = {text: data.message, turn: data.turn};
 	if (state.lastVerdict?.turn === data.turn) state.lastVerdict.delivered = true;
+}
+
+export type ChatEntry = Extract<EntryData, {kind: "chat"}>;
+
+export interface ChatResult {
+	data: ChatEntry;
+	/** The answer for the human, without the deliver mark; empty when the call failed. */
+	answer: string;
+	judge: JudgeResult;
+	audit: Record<string, unknown>;
+}
+
+/**
+ * The human says something to the overseer. Like a review it carries the pending turns and
+ * becomes the next exchange of the one conversation, so what the human says there (how to
+ * review, what to pass on) shapes later reviews. Recorded in `state` as applyEntry would on
+ * rebuild; the caller writes `data` to the session.
+ */
+export async function runChat(state: State, config: Config, input: {text: string; contextWindow?: number}, call: CallOverseer): Promise<ChatResult> {
+	const pendingTurns = state.pending.length;
+	const budget = budgetChars(input.contextWindow, config.maxTokens, SYSTEM_PROMPT);
+	const fitted = fitRequest(
+		state.conversation,
+		{
+			review: exchangeCount(state.conversation) + 1,
+			fromTurn: state.lastExchangeTurn + 1,
+			turn: state.turn,
+			trigger: "chat",
+			fired: [],
+			steersGiven: state.steers + state.nudges,
+			lastSteer: state.lastSteer,
+			digests: state.pending.map((p) => p.digest),
+			question: input.text.trim(),
+		},
+		budget,
+		chatMessage,
+	);
+	const r = await call(SYSTEM_PROMPT, fitted.messages);
+	const reply = r.error ? "" : r.text;
+	const {answer, deliver} = chatAnswer(reply);
+	const error = r.error ?? (answer ? undefined : "empty reply");
+	const data: ChatEntry = {
+		kind: "chat",
+		turn: state.turn,
+		text: input.text.trim(),
+		request: fitted.request,
+		reply: reply || undefined,
+		deliver: deliver || undefined,
+		costUsd: r.costUsd,
+		ms: r.ms,
+		error,
+		toolCalls: r.toolCalls?.length ? r.toolCalls.map((c) => toolCallLabel(c.name, c.args)) : undefined,
+	};
+	applyEntry(state, data);
+
+	const u = r.usage;
+	const requestTokens = u ? (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) : undefined;
+	const audit: Record<string, unknown> = {
+		kind: "chat",
+		turn: state.turn,
+		pendingTurns,
+		requestChars: conversationChars(fitted.messages) + SYSTEM_PROMPT.length,
+		requestTokens,
+		cacheHitRate: requestTokens ? Number(((u?.cacheRead ?? 0) / requestTokens).toFixed(3)) : undefined,
+		exchanges: exchangeCount(state.conversation),
+		convHash: conversationHash(state.conversation),
+		shrunk: fitted.shrunk,
+		text: data.text,
+		answer,
+		deliver,
+		ms: r.ms,
+		stopReason: r.stopReason,
+		usage: u,
+		costUsd: r.costUsd,
+		toolCalls: r.toolCalls?.map((c) => ({call: toolCallLabel(c.name, c.args), chars: c.chars, isError: c.isError || undefined})),
+		rounds: r.rounds,
+		error,
+	};
+	return {data, answer, judge: r, audit};
 }

@@ -3,13 +3,31 @@
 // overseer. Rendering helpers (width, wrapping, keys) are injected so tests run without pi-tui.
 
 import type {Config, Mode} from "./config.ts";
-import type {State, TimelineEvent} from "./state.ts";
+import {chatAnswer} from "./prompt.ts";
+import type {ChatEvent, State, TimelineEvent} from "./state.ts";
 
 export interface PanelKit {
 	visibleWidth(s: string): number;
 	truncateToWidth(s: string, width: number, ellipsis?: string, pad?: boolean): string;
 	wrapTextWithAnsi(s: string, width: number): string[];
 	matchesKey(data: string, key: string): boolean;
+	/** A one-line text field (pi-tui Input inside pi). */
+	input(): TextInput;
+}
+
+/** The slice of pi-tui's Input the chat uses. `focused` makes it draw the cursor. */
+export interface TextInput {
+	focused: boolean;
+	handleInput(data: string): void;
+	render(width: number): string[];
+	getValue(): string;
+	setValue(value: string): void;
+}
+
+/** A chat message on its way to the overseer. */
+export interface ChatPending {
+	text: string;
+	since: number;
 }
 
 export interface PanelTheme {
@@ -28,6 +46,8 @@ export interface PanelSource {
 	/** Terminal rows, to size the panel. */
 	rows(): number;
 	now(): number;
+	/** The chat message being answered, if any. */
+	chatPending(): ChatPending | undefined;
 }
 
 export interface PanelActions {
@@ -38,6 +58,8 @@ export interface PanelActions {
 	hide(): void;
 	/** Give focus back to the editor and keep the panel shown. */
 	unfocus(): void;
+	/** Send the human's chat message to the overseer. */
+	chat(text: string): void;
 }
 
 /** Focuses the panel from the editor (a pi shortcut) and, handled here, gives focus back. */
@@ -73,6 +95,11 @@ export function parseChecklist(notes: string): {heading: string; items: Checklis
 const ICON: Record<ItemStatus, string> = {done: "✅", pending: "⏳", unverified: "❓"};
 const NEXT_MODE: Partial<Record<Mode, Mode>> = {watch: "plan", plan: "steer", steer: "watch", off: "watch"};
 export const nextMode = (m: Mode): Mode => NEXT_MODE[m] ?? "watch";
+
+/** Lines PgUp/PgDn scroll the chat. */
+const CHAT_PAGE = 10;
+/** Continuation indent of chat lines; the first line carries the speaker ("you ", "sg  "). */
+const CHAT_INDENT = "    ";
 
 const money = (n: number) => `$${n.toFixed(n < 0.1 ? 3 : 2)}`;
 const secs = (ms: number) => `${Math.max(0, Math.round(ms / 1000))}s`;
@@ -124,6 +151,11 @@ export class SuperegoPanel {
 	private selected = -1;
 	private expanded = false;
 	private briefOpen = false;
+	/** The chat replaces the timeline while it is open. */
+	private chatOpen = false;
+	/** Chat lines scrolled up from the newest. */
+	private chatScroll = 0;
+	private chatInput?: TextInput;
 
 	constructor(
 		private readonly src: PanelSource,
@@ -134,11 +166,48 @@ export class SuperegoPanel {
 
 	invalidate(): void {}
 
+	/** Open the chat (and its text field); the next keys type into it. */
+	openChat(): void {
+		this.chatOpen = true;
+		this.chatScroll = 0;
+	}
+
+	get chatIsOpen(): boolean {
+		return this.chatOpen;
+	}
+
+	private input(): TextInput {
+		this.chatInput ??= this.kit.input();
+		return this.chatInput;
+	}
+
+	private chatKeys(data: string): void {
+		const k = (key: string) => this.kit.matchesKey(data, key);
+		if (k("escape")) {
+			this.chatOpen = false;
+			return;
+		}
+		if (k("return")) {
+			const text = this.input().getValue().trim();
+			if (!text || this.src.chatPending()) return;
+			this.input().setValue("");
+			this.chatScroll = 0;
+			this.actions.chat(text);
+			return;
+		}
+		if (k("up")) this.chatScroll += 1;
+		else if (k("down")) this.chatScroll = Math.max(0, this.chatScroll - 1);
+		else if (k("pageUp")) this.chatScroll += CHAT_PAGE;
+		else if (k("pageDown")) this.chatScroll = Math.max(0, this.chatScroll - CHAT_PAGE);
+		else this.input().handleInput(data);
+	}
+
 	handleInput(data: string): void {
 		const k = (key: string) => this.kit.matchesKey(data, key);
 		const n = this.src.state().timeline.length;
 		// pi only matches extension shortcuts while its editor has focus, so the panel handles its own.
 		if (k(PANEL_SHORTCUT)) return this.actions.unfocus();
+		if (this.chatOpen) return this.chatKeys(data);
 		if (k("escape")) return this.actions.hide();
 		if (k("up")) {
 			this.selected = this.selected < 0 ? n - 1 : Math.max(0, this.selected - 1);
@@ -157,6 +226,8 @@ export class SuperegoPanel {
 			this.actions.editGoal();
 		} else if (data === "p") {
 			this.actions.togglePause();
+		} else if (data === "c") {
+			this.openChat();
 		}
 	}
 
@@ -206,7 +277,11 @@ export class SuperegoPanel {
 		}
 
 		// Footer
-		const keys = this.focused ? "↑↓ select · ⏎ expand · b brief · r review · m mode · g goal · p pause · alt+s editor · esc hide" : "alt+s: focus the panel · /superego panel: hide";
+		const keys = !this.focused
+			? `alt+s: focus the panel${this.chatOpen ? " to chat" : ""} · /superego panel: hide`
+			: this.chatOpen
+				? "⏎ send · ↑↓ PgUp PgDn scroll · esc timeline · alt+s editor"
+				: "↑↓ select · ⏎ expand · c chat · b brief · r review · m mode · g goal · p pause · alt+s editor · esc hide";
 		const foot = wrap(th.fg("dim", keys));
 
 		// Timeline gets what is left; checklist and an open brief give way first.
@@ -219,7 +294,7 @@ export class SuperegoPanel {
 		if (over() > 0) checkRows = Math.max(Math.min(check.length, 3), checkRows - over());
 		const clip = (xs: string[], n: number) => (xs.length > n ? [...xs.slice(0, Math.max(0, n - 1)), th.fg("dim", `… ${xs.length - n + 1} more`)] : xs);
 		const timelineRows = Math.max(minTimeline, rows - fixed - checkRows - briefRows);
-		const timeline = this.timeline(st.timeline, timelineRows, inner, fit, wrap);
+		const timeline = this.chatOpen ? this.chat(st.chats, timelineRows, inner, wrap) : this.timeline(st.timeline, timelineRows, inner, fit, wrap);
 
 		const sep = th.fg("borderMuted", "─".repeat(inner));
 		const body = [...head, sep, ...clip(check, checkRows), ...(brief.length ? [sep, ...clip(brief, briefRows)] : []), sep, ...timeline, sep, ...foot];
@@ -243,6 +318,48 @@ export class SuperegoPanel {
 			if (i === sel && detail.length) out.push(...detail);
 		}
 		return out.map((l) => this.kit.truncateToWidth(l, inner, "…"));
+	}
+
+	/** The chat: your messages and the overseer's answers, newest at the bottom, then the text field. */
+	private chat(chats: readonly ChatEvent[], rows: number, inner: number, wrap: (s: string, indent?: string) => string[]): string[] {
+		const th = this.theme;
+		const pending = this.src.chatPending();
+		const busy = this.src.busySince();
+		const lines: string[] = [];
+		const said = (who: string, color: string, text: string) => {
+			const paras = text.split("\n");
+			paras.forEach((para, i) => {
+				for (const [j, l] of wrap(th.fg(color, para || " "), CHAT_INDENT).entries()) lines.push(i === 0 && j === 0 ? `${th.fg("accent", who)}${l.slice(CHAT_INDENT.length)}` : l);
+			});
+		};
+		for (const c of chats) {
+			said("you ", "text", c.text);
+			const answer = c.reply ? chatAnswer(c.reply).answer : "";
+			if (answer) said("sg  ", "muted", answer);
+			if (c.error && !answer) lines.push(...wrap(th.fg("error", `no answer: ${c.error}`), CHAT_INDENT));
+			if (c.deliver) lines.push(...wrap(th.fg("dim", "↪ passes it on to the worker at the next review"), CHAT_INDENT));
+			lines.push("");
+		}
+		if (pending) {
+			said("you ", "text", pending.text);
+			// Reviews and chats take turns; a running review finishes first.
+			const wait = busy !== undefined ? "waiting for the running review…" : `thinking… ${secs(this.src.now() - pending.since)}`;
+			lines.push(CHAT_INDENT + th.fg("warning", wait));
+		}
+		if (!chats.length && !pending) lines.push(...wrap(th.fg("dim", "Ask the overseer anything, or tell it how to review. The worker never sees the chat."), ""));
+
+		const head = th.fg("accent", th.bold("Chat")) + th.fg("dim", chats.length ? `  ${chats.length}` : "");
+		const input = this.input();
+		input.focused = this.focused;
+		const field = input.render(inner).map((l) => this.kit.truncateToWidth(l, inner, ""));
+		const room = Math.max(1, rows - 1 - field.length);
+		const maxScroll = Math.max(0, lines.length - room);
+		this.chatScroll = Math.min(this.chatScroll, maxScroll);
+		const end = lines.length - this.chatScroll;
+		let shown = lines.slice(Math.max(0, end - room), end);
+		if (end - room > 0) shown = [th.fg("dim", `↑ ${end - room + 1} more lines`), ...shown.slice(1)];
+		const fit = (l: string) => this.kit.truncateToWidth(l, inner, "…");
+		return [head, ...shown.map(fit), ...field];
 	}
 
 	private box(lines: string[], width: number): string[] {
@@ -281,5 +398,26 @@ export const PLAIN_KIT: PanelKit = {
 		if (line.trim() || !out.length) out.push(line.trimEnd());
 		return out;
 	},
-	matchesKey: (data, key) => ({escape: "\x1b", up: "\x1b[A", down: "\x1b[B", return: "\r", "alt+s": "\x1bs"})[key] === data,
+	matchesKey: (data, key) => ({escape: "\x1b", up: "\x1b[A", down: "\x1b[B", return: "\r", "alt+s": "\x1bs", pageUp: "\x1b[5~", pageDown: "\x1b[6~", backspace: "\x7f"})[key] === data,
+	input: () => plainInput(),
 };
+
+/** A minimal text field for tests and non-TUI use: printable keys, backspace; the cursor is a block. */
+export function plainInput(): TextInput {
+	let value = "";
+	return {
+		focused: false,
+		handleInput(data) {
+			if (data === "\x7f") value = value.slice(0, -1);
+			else if ([...data].every((c) => c >= " " && c !== "\x7f")) value += data;
+		},
+		render(width) {
+			const line = `> ${value}${this.focused ? "█" : ""}`;
+			return [line.length > width ? line.slice(line.length - width) : line];
+		},
+		getValue: () => value,
+		setValue(v) {
+			value = v;
+		},
+	};
+}

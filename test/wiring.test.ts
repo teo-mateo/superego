@@ -476,11 +476,11 @@ describe("reviews (watch mode)", () => {
 });
 
 describe("/superego command", () => {
-	const setup = async (cfg: Record<string, unknown> = {model: "cloud/overseer"}, flag?: string) => {
+	const setup = async (cfg: Record<string, unknown> = {model: "cloud/overseer"}, flag?: string, replies?: Reply[]) => {
 		writeConfig(cfg);
 		const p = fakePi(flag);
 		const ext = await superego(p.api as any);
-		const c = fakeCtx();
+		const c = fakeCtx([], replies);
 		await p.emit("session_start", {reason: "startup"}, c.ctx);
 		await p.emit("message_end", {message: {role: "user", content: [{type: "text", text: "Fix the parser"}]}}, c.ctx);
 		return {ext, p, ...c};
@@ -556,6 +556,51 @@ describe("/superego command", () => {
 		]);
 		const off = await setup();
 		expect(await off.ext.command("tell hi", off.ctx)).toContain("superego is off");
+	});
+
+	test("chat: answered now, persisted, audited; a deliver answer makes the next boundary review", async () => {
+		const verdict = '{"action":"steer","problem":"superego-request","confidence":0.9,"reason":"human asked","message":"Run the tests before you finish."}';
+		const {ext, ctx, p, requests} = await setup({model: "cloud/overseer"}, "watch", [
+			"So far it reads the parser; nothing to flag.",
+			"I will ask it to run the tests.\n[deliver at next review]",
+			verdict,
+		]);
+		await p.emit("turn_end", turn(1, "ls", "a"), ctx);
+		expect(await ext.command("chat  how is it going? ", ctx)).toBe("superego: So far it reads the parser; nothing to flag.");
+		expect(requests[0].user).toContain("CHAT 1 · turn 1 · current turn 1");
+		expect(requests[0].user).toContain("THE HUMAN SAYS:\nhow is it going?");
+		expect(p.appended.at(-1)).toMatchObject({customType: "superego", data: {kind: "chat", turn: 1, text: "how is it going?", reply: "So far it reads the parser; nothing to flag."}});
+		expect(auditLines().at(-1)).toMatchObject({kind: "chat", turn: 1, pendingTurns: 1, deliver: false});
+		expect(ext.state.reviews).toBe(0);
+		expect(ext.state.pending).toEqual([]);
+
+		expect(await ext.command("chat tell it to run the tests", ctx)).toBe("superego: I will ask it to run the tests.");
+		const r: any = await p.emit("turn_end", turn(2, "ls", "b"), ctx);
+		expect(r.entries[0].data.trigger).toBe("manual");
+		expect(requests[2].user.startsWith("REVIEW 3 · turn 2 · current turn 2")).toBe(true);
+		const text = (m: any) => (typeof m.content === "string" ? m.content : m.content.map((c: any) => c.text).join(""));
+		expect(requests[2].messages.map((m: any) => text(m).split("\n")[0])).toEqual([
+			"GOAL (from the human, at the start of the session):",
+			"CHAT 1 · turn 1 · current turn 1",
+			"So far it reads the parser; nothing to flag.",
+			"CHAT 2 · no new turns · current turn 1",
+			"I will ask it to run the tests.",
+			"REVIEW 3 · turn 2 · current turn 2",
+		]);
+		// The overseer sees its own answer as given, mark included, so the request stays cache-stable.
+		expect(text(requests[2].messages[4])).toContain("[deliver at next review]");
+	});
+
+	test("chat: refused without a model or past the spend cap; usage without a UI", async () => {
+		const none = await setup({});
+		expect(await none.ext.command("chat hi", none.ctx)).toBe("superego: no answer (no overseer model configured (/superego model <provider/model-id>))");
+		const capped = await setup({model: "cloud/overseer", maxSpendUsd: 0.001}, undefined, ["Fine."]);
+		expect(await capped.ext.command("chat hi", capped.ctx)).toBe("superego: Fine.");
+		expect(await capped.ext.command("chat again", capped.ctx)).toBe("superego: no answer (spend cap $0.001 reached)");
+		expect(capped.requests.length).toBe(1);
+		const headless = await setup();
+		headless.ctx.hasUI = false;
+		expect(await headless.ext.command("chat", headless.ctx)).toContain("usage");
 	});
 
 	test("compact and reset: shrink the overseer conversation, persisted, audited; next review builds on it", async () => {

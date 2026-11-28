@@ -6,6 +6,9 @@ import {createHash} from "node:crypto";
 import {elideMiddle} from "./digest.ts";
 import {type ReviewMessage, reviewMessage, TRANSCRIPT_TAG} from "./prompt.ts";
 
+/** Renders the new message: a review by default, or a chat (prompt.ts chatMessage). */
+export type RenderMessage = (r: ReviewMessage) => string;
+
 export interface ConvMessage {
 	role: "user" | "assistant";
 	text: string;
@@ -59,7 +62,8 @@ export interface Fitted {
 	shrunk?: Shrink;
 }
 
-const REVIEW_HEAD = /^REVIEW \d+ · (no new turns|turns? [^·\n]+?) · current turn/;
+/** Header of a stored review or chat message (prompt.ts reviewHeader, chatHeader). */
+const REVIEW_HEAD = /^(?:REVIEW|CHAT) \d+ · (no new turns|turns? [^·\n]+?) · current turn/;
 const OPEN = `<${TRANSCRIPT_TAG}>\n`;
 const CLOSE = `\n</${TRANSCRIPT_TAG}>`;
 
@@ -89,8 +93,8 @@ function digestTurnNo(d: string): number | undefined {
  * never changed; only the returned messages are shrunk, deterministically, in the order of
  * PLAN.md §5.3. Never throws and never refuses: past the last step the request goes out as is.
  */
-export function fitRequest(history: readonly ConvMessage[], review: ReviewMessage, budget: number): Fitted {
-	const request = reviewMessage(review);
+export function fitRequest(history: readonly ConvMessage[], review: ReviewMessage, budget: number, render: RenderMessage = reviewMessage): Fitted {
+	const request = render(review);
 	const msgs: ConvMessage[] = [...history.map((m) => ({...m})), {role: "user", text: request}];
 	const beforeChars = conversationChars(msgs);
 	if (beforeChars <= budget) return {messages: msgs, request};
@@ -121,7 +125,7 @@ export function fitRequest(history: readonly ConvMessage[], review: ReviewMessag
 		const first = digestTurnNo(review.digests[0]);
 		const lastDropped = digestTurnNo(review.digests[dropped - 1]);
 		const range = first !== undefined && lastDropped !== undefined ? (first === lastDropped ? `turn ${first}` : `turns ${first}–${lastDropped}`) : `${dropped} earlier turns`;
-		set(last, reviewMessage({...review, digests, omittedNote: omittedNote(range)}));
+		set(last, render({...review, digests, omittedNote: omittedNote(range)}));
 		shrink.newDigests = dropped;
 	}
 

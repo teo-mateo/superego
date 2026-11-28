@@ -13,7 +13,7 @@ import {DIGEST_DEFAULTS, type DigestOptions} from "./src/digest.ts";
 import {conversationChars, conversationHash, exchangeCount} from "./src/conversation.ts";
 import {judge, type JudgeTools, overseerContextWindow} from "./src/judge.ts";
 import {READ_TOOLS, runReadTool, toolCallLabel} from "./src/tools.ts";
-import {nextMode, PANEL_SHORTCUT, PLAIN_KIT, SuperegoPanel} from "./src/panel.ts";
+import {type ChatPending, nextMode, PANEL_SHORTCUT, PLAIN_KIT, SuperegoPanel} from "./src/panel.ts";
 import {type SteerDetails, steerBlock, verdictCard} from "./src/render.ts";
 import {addHumanNote, addPrompt, applyEntry, compactConversation, CUSTOM_TYPE, type EntryData, goalText, newState, promptText, rebuildState, recordTurn, setGoal, type State} from "./src/state.ts";
 import {evaluateTriggers, TRIGGER_EXTRAS, type Trigger} from "./src/triggers.ts";
@@ -21,7 +21,7 @@ import {decide} from "./src/policy.ts";
 import {COMPLETION_QUESTION, COMPLETION_TOOLS_NOTE, goalMessage, SYSTEM_PROMPT} from "./src/prompt.ts";
 import {briefMessage, briefRequest, parseBrief, rankFiles, referencedPaths} from "./src/brief.ts";
 import {gitHead, readReferenced, repoFiles, workingDiff} from "./src/workspace.ts";
-import {markSteered, runReview} from "./src/review.ts";
+import {markSteered, runChat, runReview} from "./src/review.ts";
 
 export const FLAG = "superego";
 export const ENV = "PI_SUPEREGO";
@@ -34,7 +34,7 @@ export const WORKER_NOTE =
 export const COMPLETION_FULL_TURNS = 12;
 
 export const COMPACT_KEEP = 5;
-export const SUBCOMMANDS = ["off", "watch", "plan", "steer", "model", "goal", "tell", "compact", "reset", "review", "why", "panel", "pause", "resume"];
+export const SUBCOMMANDS = ["off", "watch", "plan", "steer", "model", "goal", "tell", "chat", "compact", "reset", "review", "why", "panel", "pause", "resume"];
 export {PANEL_SHORTCUT};
 
 /** pi-tui exists only inside pi (a virtual module); tests run without it. */
@@ -71,6 +71,21 @@ export default async function superego(pi: ExtensionAPI) {
 	let busyTimer: ReturnType<typeof setInterval> | undefined;
 	/** The panel overlay, once opened. */
 	const panel: {handle?: any; comp?: SuperegoPanel; tui?: any; ctx?: any} = {};
+	/** The chat message being answered, its cancel handle and the panel's redraw timer. */
+	let chatPending: ChatPending | undefined;
+	let chatAbort: AbortController | undefined;
+	let chatTimer: ReturnType<typeof setInterval> | undefined;
+	/**
+	 * Reviews, the brief and chats all append to the one overseer conversation, so they take
+	 * turns: each waits for the one before it. A chat during a review is answered after it, and
+	 * a turn boundary during a chat waits for the answer before it reviews.
+	 */
+	let overseerQueue: Promise<unknown> = Promise.resolve();
+	const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
+		const run = overseerQueue.then(fn, fn);
+		overseerQueue = run.catch(() => {});
+		return run;
+	};
 
 	pi.registerFlag(FLAG, {
 		type: "string",
@@ -146,7 +161,9 @@ export default async function superego(pi: ExtensionAPI) {
 		};
 	}
 
-	async function review(trigger: string, fired: string[], ctx: any, completion = false): Promise<Reviewed> {
+	const review = (trigger: string, fired: string[], ctx: any, completion = false): Promise<Reviewed> => exclusive(() => reviewNow(trigger, fired, ctx, completion));
+
+	async function reviewNow(trigger: string, fired: string[], ctx: any, completion: boolean): Promise<Reviewed> {
 		setStatus(ctx, true);
 		const workingTree = completion && baseCommit ? workingDiff(cwd, baseCommit, config.completionDiffChars, config.redactPaths) : undefined;
 		const tools = completion ? readTools() : undefined;
@@ -212,6 +229,47 @@ export default async function superego(pi: ExtensionAPI) {
 		};
 	}
 
+	/**
+	 * The human says something to the overseer (the panel's chat, /superego chat). The answer is
+	 * shown to the human only; the exchange stays in the overseer conversation, so it shapes later
+	 * reviews. When the answer passes something on to the worker, the next turn boundary reviews.
+	 */
+	/** `recorded`: the message went to the overseer and is in the session (answered or not). */
+	async function chat(text: string, ctx: any): Promise<{answer: string; error?: string; recorded: boolean}> {
+		const t = text.trim();
+		const refuse = (error: string) => ({answer: "", error, recorded: false});
+		if (!t) return refuse("nothing to send");
+		if (!splitModel(config.model)) return refuse("no overseer model configured (/superego model <provider/model-id>)");
+		if (spendCapped()) return refuse(`spend cap $${config.maxSpendUsd} reached`);
+		if (chatPending) return refuse("the overseer is still answering your previous message");
+		chatPending = {text: t, since: Date.now()};
+		chatAbort = new AbortController();
+		const signal = chatAbort.signal;
+		if (panel.comp && !chatTimer) chatTimer = setInterval(refreshPanel, 1000);
+		refreshPanel();
+		try {
+			const res = await exclusive(() => {
+				if (signal.aborted) return Promise.resolve(undefined);
+				const tools = readTools(baseCommit ? undefined : ["list_files", "grep", "read_file"]);
+				return runChat(state, config, {text: t, contextWindow: overseerContextWindow(ctx?.modelRegistry, config.model)}, (systemPrompt, messages) =>
+					judge(ctx?.modelRegistry, config.model, systemPrompt, messages, {timeoutMs: config.timeoutMs, maxTokens: config.maxTokens, signal, tools}),
+				);
+			});
+			if (!res) return refuse("aborted");
+			pi.appendEntry(CUSTOM_TYPE, res.data);
+			audit(res.audit as AuditEvent);
+			if (res.data.deliver && mode !== "off") manualPending = true;
+			return {answer: res.answer, error: res.answer ? undefined : res.data.error, recorded: true};
+		} finally {
+			chatPending = chatAbort = undefined;
+			if (chatTimer) {
+				clearInterval(chatTimer);
+				chatTimer = undefined;
+			}
+			setStatus(ctx);
+		}
+	}
+
 	const steerEntry = (r: Reviewed) => ({type: "custom_message", customType: CUSTOM_TYPE, content: r.inject, display: true, details: r.details});
 
 	if (tui?.Box && tui?.Text) {
@@ -262,11 +320,13 @@ export default async function superego(pi: ExtensionAPI) {
 	};
 
 	/** Open the panel docked on the right; it does not take input until focused. */
-	const openPanel = (ctx: any, focus: boolean) => {
+	const openPanel = (ctx: any, focus: boolean, chatOpen = false) => {
 		ctx.ui
 			.custom(
 				(t: any, theme: any, _kb: any, _done: (r: undefined) => void) => {
-					const kit = tui ? {visibleWidth: tui.visibleWidth, truncateToWidth: tui.truncateToWidth, wrapTextWithAnsi: tui.wrapTextWithAnsi, matchesKey: tui.matchesKey} : PLAIN_KIT;
+					const kit = tui?.Input
+						? {visibleWidth: tui.visibleWidth, truncateToWidth: tui.truncateToWidth, wrapTextWithAnsi: tui.wrapTextWithAnsi, matchesKey: tui.matchesKey, input: () => new tui.Input()}
+						: PLAIN_KIT;
 					panel.tui = t;
 					panel.comp = new SuperegoPanel(
 						{
@@ -277,6 +337,7 @@ export default async function superego(pi: ExtensionAPI) {
 							pausedFrom: () => pausedFrom,
 							rows: () => t?.terminal?.rows ?? 40,
 							now: () => Date.now(),
+							chatPending: () => chatPending,
 						},
 						theme,
 						kit,
@@ -299,8 +360,16 @@ export default async function superego(pi: ExtensionAPI) {
 								panel.handle?.unfocus?.();
 								refreshPanel();
 							},
+							chat: (text: string) => {
+								void chat(text, panel.ctx).then((r) => {
+									// The panel shows a recorded answer or error; a refused message only gets a notification.
+									if (!r.recorded && r.error) notify(panel.ctx, `superego: chat not sent: ${r.error}`, "warning");
+									refreshPanel();
+								});
+							},
 						},
 					);
+					if (chatOpen) panel.comp.openChat();
 					return panel.comp;
 				},
 				{
@@ -418,6 +487,23 @@ export default async function superego(pi: ExtensionAPI) {
 				manualPending = true;
 				return "superego: message sent; the overseer reads it at the next turn boundary";
 			}
+			case "chat": {
+				if (!arg) {
+					if (!ctx?.hasUI) return "superego: usage: /superego chat <message for the overseer>";
+					panel.ctx = ctx;
+					const h = panel.handle;
+					if (!h) openPanel(ctx, true, true);
+					else {
+						panel.comp?.openChat();
+						if (h.isHidden()) h.setHidden(false);
+						h.focus();
+					}
+					refreshPanel();
+					return `superego: chat open in the panel; ⏎ sends, Esc goes back to the timeline, ${PANEL_SHORTCUT} to the editor`;
+				}
+				const r = await chat(arg, ctx);
+				return r.error && !r.answer ? `superego: no answer (${r.error})` : `superego: ${r.answer}`;
+			}
 			case "compact":
 			case "reset": {
 				const keep = sub === "reset" ? 0 : arg ? Number.parseInt(arg, 10) : COMPACT_KEEP;
@@ -449,7 +535,7 @@ export default async function superego(pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand("superego", {
-		description: "superego overseer: status, off|watch|plan|steer, model <p/id>, goal [text], tell <msg>, compact [n], reset, review, why [n], panel, pause, resume",
+		description: "superego overseer: status, off|watch|plan|steer, model <p/id>, goal [text], tell <msg>, chat [msg], compact [n], reset, review, why [n], panel, pause, resume",
 		getArgumentCompletions: (prefix: string) => {
 			const items = SUBCOMMANDS.filter((c) => c.startsWith(prefix.trim())).map((c) => ({value: c, label: c}));
 			return items.length ? items : null;
@@ -478,6 +564,8 @@ export default async function superego(pi: ExtensionAPI) {
 		baseCommit = undefined;
 		briefTried = false;
 		pausedFrom = undefined;
+		// A chat still running belongs to the previous session.
+		chatAbort?.abort();
 
 		mode = resolveMode(pi.getFlag(FLAG), process.env[ENV], config);
 		if (mode !== "off" && !splitModel(config.model)) {
@@ -518,7 +606,9 @@ export default async function superego(pi: ExtensionAPI) {
 	});
 
 	/** Ask the overseer for the brief; returns the message for the worker, or undefined. */
-	async function makeBrief(prompt: string, ctx: any): Promise<string | undefined> {
+	const makeBrief = (prompt: string, ctx: any): Promise<string | undefined> => exclusive(() => makeBriefNow(prompt, ctx));
+
+	async function makeBriefNow(prompt: string, ctx: any): Promise<string | undefined> {
 		setStatus(ctx, true);
 		const files = readReferenced(cwd, referencedPaths(prompt), config.redactPaths);
 		const repo = repoFiles(cwd, config.redactPaths);

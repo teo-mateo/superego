@@ -89,6 +89,7 @@ letting it talk.
 | `/superego model <provider/id>` | Set the overseer (saved to the config) |
 | `/superego goal [text]` | Show the goal the overseer judges against, or replace it |
 | `/superego tell <text>` | Send the overseer a message (the worker does not see it); a review follows at the next turn boundary |
+| `/superego chat [text]` | Ask the overseer something and get its answer now; with no text, opens the panel's chat (see [Chat](#chat)) |
 | `/superego compact [n]` | Restart the overseer's conversation from a summary (goal, its checklist, steer count) plus its last n reviews (default 5); counters and spend stay |
 | `/superego reset` | Same as `compact 0`: only the summary is kept |
 | `/superego review` | Force a review at the next turn boundary |
@@ -106,13 +107,30 @@ counters against their caps, the overseer's checklist (its `notes`, one line per
 ⏳ pending, ❓ unverified), the brief the worker got (folded), and a timeline of briefs and
 reviews: trigger → action, problem, confidence, whether it reached the worker (✉), the number
 of read-tool calls, and errors. It is built from the session state and its entries, so it also
-shows a resumed session, and it never calls the overseer.
+shows a resumed session; only its chat calls the overseer.
 
 It does not take input until focused: **alt+s** focuses it (and again gives focus back to the
 editor). Focused, ↑↓ select a timeline line, Enter expands it (reason, message, cost, time, the
 files read), `b` opens the brief, `r` reviews at the next boundary, `m` cycles watch → plan →
-steer, `g` edits the goal, `p` pauses or resumes steering, Esc hides the panel. It needs the
-interactive TUI; in print or RPC mode the command only says so.
+steer, `g` edits the goal, `p` pauses or resumes steering, `c` opens the chat, Esc hides the
+panel. It needs the interactive TUI; in print or RPC mode the command only says so.
+
+### Chat
+
+`c` in the focused panel (or `/superego chat` with no text) replaces the timeline with a chat:
+type, Enter sends, ↑↓ and PgUp/PgDn scroll, Esc goes back to the timeline, alt+s to the editor
+(the chat stays open). The overseer answers in plain text, with the same read-only tools it has
+for the brief, while the worker carries on; the worker never sees the chat.
+
+A chat is an exchange in the overseer's one conversation, like a review: it carries the worker
+turns since the last exchange, and what you say stays there. So you can ask why it did or did
+not steer, and tell it how to review from now on ("only steer on loops", "the failing lint is
+known") — later reviews follow it. Ask it to pass something on to the worker and it says what it
+will send; the next turn boundary then reviews and it steers with `superego-request`. A chat is
+not a review: counters, the checklist and the cadence stay as they are. Reviews and chats take
+turns, so a chat sent during a review is answered after it (`waiting for the running review…`).
+It counts toward the spend cap, is refused past it, and is audited (`kind: "chat"`). There is no
+cancel key; `timeoutMs` bounds the wait.
 
 ## What you see
 
@@ -136,7 +154,7 @@ interactive TUI; in print or RPC mode the command only says so.
   `no-progress`, `context-pressure`, `post-steer` (check a steer landed), `manual`, plus a
   `cooldown`.
 - **Verdict**: `{action: continue|steer|abort, problem, confidence, reason, message, notes}`.
-  `problem` must be one of looping, stuck, drifting, shrinking, early-victory, wrong-belief, harmful, or superego-request (passing on something you asked for with `/superego tell`).
+  `problem` must be one of looping, stuck, drifting, shrinking, early-victory, wrong-belief, harmful, or superego-request (passing on something you asked for with `/superego tell` or in the chat).
   A steer that names no problem, or is under `minConfidence` (0.7), is recorded only.
 - **Policy**: at most `maxSteers` (25) steers and `maxNudges` (2) nudges per session; a steer
   identical to the previous one is suppressed (twice in a row tells you the worker is not

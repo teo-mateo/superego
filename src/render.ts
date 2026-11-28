@@ -2,6 +2,7 @@
 // wraps the result in pi-tui components.
 
 import type {ShowVerdicts} from "./config.ts";
+import {chatAnswer} from "./prompt.ts";
 import type {EntryData} from "./state.ts";
 
 export type Tone = "dim" | "warning" | "accent" | "error";
@@ -21,6 +22,11 @@ export function verdictCard(data: EntryData, show: ShowVerdicts, minConfidence: 
 	if (data.kind === "goal") return {head: "◉ superego · goal set", tone: "dim", body: [data.text]};
 	if (data.kind === "compact") return {head: `◉ superego · overseer context ${data.keep ? `compacted (kept ${data.keep} review${data.keep === 1 ? "" : "s"})` : "reset"}`, tone: "dim", body: []};
 	if (data.kind === "tell") return {head: `◉ superego · you told the overseer: ${q(data.text, 80)}`, tone: "dim", body: [data.text]};
+	if (data.kind === "chat") {
+		const answer = data.reply ? chatAnswer(data.reply).answer : "";
+		if (data.error && !answer) return {head: `◉ superego · chat: ${q(data.text, 80)} · no answer (${data.error})`, tone: "error", body: [data.text]};
+		return {head: `◉ superego · chat: ${q(data.text, 80)}${data.deliver ? " · passes it on at the next review" : ""}`, tone: "dim", body: [`you: ${data.text}`, `superego: ${answer}`]};
+	}
 	if (data.kind === "brief") {
 		// A delivered brief is drawn by the message renderer.
 		if (data.sent || show === "off") return undefined;
