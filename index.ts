@@ -13,7 +13,7 @@ import {DIGEST_DEFAULTS, type DigestOptions} from "./src/digest.ts";
 import {conversationChars, conversationHash, exchangeCount} from "./src/conversation.ts";
 import {judge, type JudgeTools, overseerContextWindow} from "./src/judge.ts";
 import {READ_TOOLS, runReadTool, toolCallLabel} from "./src/tools.ts";
-import {nextMode, PLAIN_KIT, SuperegoPanel} from "./src/panel.ts";
+import {nextMode, PANEL_SHORTCUT, PLAIN_KIT, SuperegoPanel} from "./src/panel.ts";
 import {type SteerDetails, steerBlock, verdictCard} from "./src/render.ts";
 import {addHumanNote, addPrompt, applyEntry, compactConversation, CUSTOM_TYPE, type EntryData, goalText, newState, promptText, rebuildState, recordTurn, setGoal, type State} from "./src/state.ts";
 import {evaluateTriggers, TRIGGER_EXTRAS, type Trigger} from "./src/triggers.ts";
@@ -35,7 +35,7 @@ export const COMPLETION_FULL_TURNS = 12;
 
 export const COMPACT_KEEP = 5;
 export const SUBCOMMANDS = ["off", "watch", "plan", "steer", "model", "goal", "tell", "compact", "reset", "review", "why", "panel", "pause", "resume"];
-export const PANEL_SHORTCUT = "alt+s";
+export {PANEL_SHORTCUT};
 
 /** pi-tui exists only inside pi (a virtual module); tests run without it. */
 async function loadTui(): Promise<any | undefined> {
@@ -295,6 +295,10 @@ export default async function superego(pi: ExtensionAPI) {
 							},
 							togglePause: () => notify(panel.ctx, pausedFrom ? resume(panel.ctx) : pause(panel.ctx)),
 							hide: () => hidePanel(),
+							unfocus: () => {
+								panel.handle?.unfocus?.();
+								refreshPanel();
+							},
 						},
 					);
 					return panel.comp;

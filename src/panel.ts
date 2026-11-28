@@ -36,7 +36,12 @@ export interface PanelActions {
 	editGoal(): void;
 	togglePause(): void;
 	hide(): void;
+	/** Give focus back to the editor and keep the panel shown. */
+	unfocus(): void;
 }
+
+/** Focuses the panel from the editor (a pi shortcut) and, handled here, gives focus back. */
+export const PANEL_SHORTCUT = "alt+s";
 
 export type ItemStatus = "done" | "pending" | "unverified";
 export interface ChecklistItem {
@@ -132,6 +137,8 @@ export class SuperegoPanel {
 	handleInput(data: string): void {
 		const k = (key: string) => this.kit.matchesKey(data, key);
 		const n = this.src.state().timeline.length;
+		// pi only matches extension shortcuts while its editor has focus, so the panel handles its own.
+		if (k(PANEL_SHORTCUT)) return this.actions.unfocus();
 		if (k("escape")) return this.actions.hide();
 		if (k("up")) {
 			this.selected = this.selected < 0 ? n - 1 : Math.max(0, this.selected - 1);
@@ -199,7 +206,7 @@ export class SuperegoPanel {
 		}
 
 		// Footer
-		const keys = this.focused ? "↑↓ select · ⏎ expand · b brief · r review · m mode · g goal · p pause · esc hide" : "alt+s: focus the panel · /superego panel: hide";
+		const keys = this.focused ? "↑↓ select · ⏎ expand · b brief · r review · m mode · g goal · p pause · alt+s editor · esc hide" : "alt+s: focus the panel · /superego panel: hide";
 		const foot = wrap(th.fg("dim", keys));
 
 		// Timeline gets what is left; checklist and an open brief give way first.
@@ -274,5 +281,5 @@ export const PLAIN_KIT: PanelKit = {
 		if (line.trim() || !out.length) out.push(line.trimEnd());
 		return out;
 	},
-	matchesKey: (data, key) => ({escape: "\x1b", up: "\x1b[A", down: "\x1b[B", return: "\r"})[key] === data,
+	matchesKey: (data, key) => ({escape: "\x1b", up: "\x1b[A", down: "\x1b[B", return: "\r", "alt+s": "\x1bs"})[key] === data,
 };

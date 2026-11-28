@@ -26,6 +26,7 @@ function panel(state: State, opts: {rows?: number; busy?: number; paused?: strin
 			editGoal: () => calls.push("goal"),
 			togglePause: () => calls.push("pause"),
 			hide: () => calls.push("hide"),
+			unfocus: () => calls.push("unfocus"),
 		},
 	);
 	return {p, calls};
@@ -121,7 +122,7 @@ describe("SuperegoPanel", () => {
 		expect(lines.join("\n")).not.toContain("T13 cadence");
 	});
 
-	test("keys: b opens the brief, enter expands, r/m/g/p call actions, esc hides", () => {
+	test("keys: b opens the brief, enter expands, r/m/g/p call actions, alt+s unfocuses, esc hides", () => {
 		const {p, calls} = panel(busyState());
 		p.focused = true;
 		p.handleInput("b");
@@ -131,8 +132,8 @@ describe("SuperegoPanel", () => {
 		p.handleInput("\x1b[A");
 		p.handleInput("\x1b[A");
 		expect(p.render(60).join("\n")).toContain("cost: $0.010");
-		for (const k of ["r", "m", "g", "p", "\x1b"]) p.handleInput(k);
-		expect(calls).toEqual(["review", "mode", "goal", "pause", "hide"]);
+		for (const k of ["r", "m", "g", "p", "\x1bs", "\x1b"]) p.handleInput(k);
+		expect(calls).toEqual(["review", "mode", "goal", "pause", "unfocus", "hide"]);
 		expect(p.render(60).join("\n")).toContain("esc hide");
 	});
 

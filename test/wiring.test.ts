@@ -624,8 +624,10 @@ describe("panel and pause", () => {
 		const sc = shortcuts.get("alt+s");
 		await sc.handler(ctx);
 		expect(h.focused).toBe(true);
-		await sc.handler(ctx);
-		expect(h.focused).toBe(false);
+		// While the panel has focus, pi sends alt+s to the panel, not to the shortcut handler.
+		shown.comp.handleInput("\x1bs");
+		expect(h).toEqual({hidden: false, focused: false});
+		expect(shown.comp.render(50).join("\n")).toContain("superego · steer");
 		await sc.handler(ctx);
 		shown.comp.handleInput("\x1b");
 		expect(h).toEqual({hidden: true, focused: false});
