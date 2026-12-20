@@ -1,0 +1,9 @@
+{
+  "model": "your-provider/your-model",
+  "mode": "off",
+  "showVerdicts": "steers",
+  "triggers": {
+    "cadence": 6
+  },
+  "maxSpendUsd": 2
+}
