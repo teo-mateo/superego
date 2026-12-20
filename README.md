@@ -1,11 +1,11 @@
 # superego
 
-A [pi](https://github.com/earendil-works/pi) extension that lets a stronger cloud model watch a
+A [pi](https://github.com/earendil-works/pi) extension that lets a stronger model watch a
 local-model pi session, thinking included, and steer it when it goes off track.
 
 Local models running long tasks fail in recognisable ways. They loop on the same failing
 command, drift away from the goal, declare victory early, or quietly shrink the task. superego
-puts a cloud "overseer" in the seat a human would take:
+puts a stronger "overseer" in the seat a human would take:
 
 - every few turns, and whenever a loop or error heuristic fires, the overseer reads the new
   turns (thinking, text, tool calls, truncated tool results) and returns a JSON verdict;
