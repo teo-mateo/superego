@@ -17,6 +17,14 @@ puts a cloud "overseer" in the seat a human would take:
 
 It is advisory. Hard safety gates stay in `tool_call` handlers such as `rm-gate`.
 
+## Demo
+
+A pi session running the `nemochonk-nano-95b-a7b` worker model with superego in `steer` mode,
+reviewing a large FastAPI coding task. The superego panel (right) shows the overseer's
+checklist, review timeline, and verdicts:
+
+![superego steering a pi session](docs/demo-steer.png)
+
 ## Install
 
 ```bash
