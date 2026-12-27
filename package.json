@@ -1,7 +1,7 @@
 {
   "name": "superego",
   "version": "0.1.0",
-  "description": "A pi extension that lets a stronger cloud model watch a local-model pi session and steer it when it goes off track",
+  "description": "A pi extension that lets a stronger model watch a local-model pi session and steer it when it goes off track",
   "type": "module",
   "main": "index.ts",
   "scripts": {
