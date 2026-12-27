@@ -523,6 +523,59 @@ describe("/superego command", () => {
 		expect(await ext.command("watch", ctx)).toBe("superego: off → watch");
 	});
 
+	const availableModels = [
+		{provider: "cloud", id: "overseer", name: "Current overseer"},
+		{provider: "cloud", id: "other", name: "Other overseer"},
+	];
+	const useTuiModels = (ctx: any) => {
+		ctx.mode = "tui";
+		ctx.modelRegistry.getAvailable = async () => availableModels;
+		ctx.modelRegistry.find = (provider: string, id: string) =>
+			availableModels.some((m) => m.provider === provider && m.id === id) ? {provider, id} : undefined;
+	};
+
+	test("model: no argument opens the TUI picklist and saves the choice", async () => {
+		const {ext, ctx} = await setup({model: "cloud/overseer"});
+		useTuiModels(ctx);
+		let customCalls = 0;
+		let customFactory: any;
+		ctx.ui.custom = async (factory: any) => {
+			customCalls++;
+			customFactory = factory;
+			return "cloud/other";
+		};
+		expect(await ext.command("model", ctx)).toBe("superego: overseer set to cloud/other (saved)");
+		expect(customCalls).toBe(1);
+		expect(typeof customFactory).toBe("function");
+		expect(ext.config.model).toBe("cloud/other");
+		expect(JSON.parse(fs.readFileSync(join(dir, "superego.json"), "utf8")).model).toBe("cloud/other");
+	});
+
+	test("model: cancelling the TUI picklist changes nothing", async () => {
+		const {ext, ctx} = await setup({model: "cloud/overseer"});
+		useTuiModels(ctx);
+		const before = fs.readFileSync(join(dir, "superego.json"), "utf8");
+		ctx.ui.custom = async () => undefined;
+		expect(await ext.command("model", ctx)).toBe("superego: overseer is cloud/overseer");
+		expect(ext.config.model).toBe("cloud/overseer");
+		expect(fs.readFileSync(join(dir, "superego.json"), "utf8")).toBe(before);
+	});
+
+	test("model: print and RPC keep the text answer without opening a picklist", async () => {
+		for (const mode of ["print", "rpc"]) {
+			const {ext, ctx} = await setup({model: "cloud/overseer"});
+			useTuiModels(ctx);
+			ctx.mode = mode;
+			ctx.modelRegistry.getAvailable = () => {
+				throw new Error("registry should not be read without a TUI");
+			};
+			ctx.ui.custom = () => {
+				throw new Error("picklist should not open without a TUI");
+			};
+			expect(await ext.command("model", ctx)).toBe("superego: overseer is cloud/overseer");
+		}
+	});
+
 	test("model: an unparseable config is preserved and reported", async () => {
 		const {ext, ctx} = await setup({});
 		const path = join(dir, "superego.json");
