@@ -75,6 +75,11 @@ export default async function superego(pi: ExtensionAPI) {
 	let chatPending: ChatPending | undefined;
 	let chatAbort: AbortController | undefined;
 	let chatTimer: ReturnType<typeof setInterval> | undefined;
+	const abortChat = () => {
+		try {
+			chatAbort?.abort();
+		} catch {}
+	};
 	/**
 	 * Reviews, the brief and chats all append to the one overseer conversation, so they take
 	 * turns: each waits for the one before it. A chat during a review is answered after it, and
@@ -104,8 +109,18 @@ export default async function superego(pi: ExtensionAPI) {
 		appendAudit(config.auditPath, auditLine(base, ev));
 	};
 
+	const hasUI = (ctx: any): boolean => {
+		try {
+			return !!ctx?.hasUI;
+		} catch {
+			return false;
+		}
+	};
+
 	const notify = (ctx: any, text: string, level: "info" | "warning" | "error" = "info") => {
-		if (ctx?.hasUI) ctx.ui?.notify?.(text, level);
+		try {
+			if (hasUI(ctx)) ctx.ui?.notify?.(text, level);
+		} catch {}
 	};
 
 	const spendCapped = () => config.maxSpendUsd > 0 && state.spendUsd >= config.maxSpendUsd;
@@ -129,7 +144,9 @@ export default async function superego(pi: ExtensionAPI) {
 			clearInterval(busyTimer);
 			busyTimer = undefined;
 		}
-		if (ctx?.hasUI) ctx.ui?.setStatus?.(STATUS_KEY, statusText(busy));
+		try {
+			if (hasUI(ctx)) ctx.ui?.setStatus?.(STATUS_KEY, statusText(busy));
+		} catch {}
 		refreshPanel();
 	};
 
@@ -255,11 +272,13 @@ export default async function superego(pi: ExtensionAPI) {
 					judge(ctx?.modelRegistry, config.model, systemPrompt, messages, {timeoutMs: config.timeoutMs, maxTokens: config.maxTokens, signal, tools}),
 				);
 			});
-			if (!res) return refuse("aborted");
+			if (!res || signal.aborted) return refuse("aborted");
 			pi.appendEntry(CUSTOM_TYPE, res.data);
 			audit(res.audit as AuditEvent);
 			if (res.data.deliver && mode !== "off") manualPending = true;
 			return {answer: res.answer, error: res.answer ? undefined : res.data.error, recorded: true};
+		} catch (e) {
+			return refuse(String((e as Error)?.message ?? e));
 		} finally {
 			chatPending = chatAbort = undefined;
 			if (chatTimer) {
@@ -361,11 +380,16 @@ export default async function superego(pi: ExtensionAPI) {
 								refreshPanel();
 							},
 							chat: (text: string) => {
-								void chat(text, panel.ctx).then((r) => {
-									// The panel shows a recorded answer or error; a refused message only gets a notification.
-									if (!r.recorded && r.error) notify(panel.ctx, `superego: chat not sent: ${r.error}`, "warning");
-									refreshPanel();
-								});
+								void chat(text, panel.ctx)
+									.then((r) => {
+										// The panel shows a recorded answer or error; a refused message only gets a notification.
+										if (!r.recorded && r.error) notify(panel.ctx, `superego: chat not sent: ${r.error}`, "warning");
+										refreshPanel();
+									})
+									.catch(() => {
+										// The session may have been replaced while the answer was in flight.
+										refreshPanel();
+									});
 							},
 						},
 					);
@@ -396,7 +420,7 @@ export default async function superego(pi: ExtensionAPI) {
 
 	/** /superego panel: show (without focus) or hide. */
 	const togglePanel = (ctx: any): string => {
-		if (!ctx?.hasUI) return "superego: the panel needs the interactive TUI";
+		if (!hasUI(ctx)) return "superego: the panel needs the interactive TUI";
 		panel.ctx = ctx;
 		const h = panel.handle;
 		if (!h) {
@@ -413,7 +437,7 @@ export default async function superego(pi: ExtensionAPI) {
 
 	/** The shortcut: hidden → shown and focused; focused → back to the editor; shown → focused. */
 	const panelShortcut = (ctx: any) => {
-		if (!ctx?.hasUI) return;
+		if (!hasUI(ctx)) return;
 		panel.ctx = ctx;
 		const h = panel.handle;
 		if (!h) return openPanel(ctx, true);
@@ -489,7 +513,7 @@ export default async function superego(pi: ExtensionAPI) {
 			}
 			case "chat": {
 				if (!arg) {
-					if (!ctx?.hasUI) return "superego: usage: /superego chat <message for the overseer>";
+					if (!hasUI(ctx)) return "superego: usage: /superego chat <message for the overseer>";
 					panel.ctx = ctx;
 					const h = panel.handle;
 					if (!h) openPanel(ctx, true, true);
@@ -543,7 +567,7 @@ export default async function superego(pi: ExtensionAPI) {
 		handler: async (args: string, ctx: any) => {
 			const out = await command(args ?? "", ctx);
 			const warn = /not found|no overseer|unknown subcommand|must be/.test(out);
-			if (ctx?.hasUI) ctx.ui.notify(out, warn ? "warning" : "info");
+			if (hasUI(ctx)) notify(ctx, out, warn ? "warning" : "info");
 			else console.log(out);
 		},
 	});
@@ -552,6 +576,8 @@ export default async function superego(pi: ExtensionAPI) {
 		description: "superego: show and focus the panel, or give focus back to the editor",
 		handler: (ctx: any) => panelShortcut(ctx),
 	});
+
+	pi.on("session_shutdown", () => abortChat());
 
 	pi.on("session_start", async (event: any, ctx: any) => {
 		const loaded = loadConfig();
@@ -565,7 +591,7 @@ export default async function superego(pi: ExtensionAPI) {
 		briefTried = false;
 		pausedFrom = undefined;
 		// A chat still running belongs to the previous session.
-		chatAbort?.abort();
+		abortChat();
 
 		mode = resolveMode(pi.getFlag(FLAG), process.env[ENV], config);
 		if (mode !== "off" && !splitModel(config.model)) {
