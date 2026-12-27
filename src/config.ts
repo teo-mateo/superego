@@ -1,8 +1,9 @@
 // Load and save ~/.pi/agent/superego.json. Pure apart from the two fs helpers at the bottom.
 
+import {randomUUID} from "node:crypto";
 import fs from "node:fs";
 import {homedir} from "node:os";
-import {dirname, join} from "node:path";
+import {basename, dirname, join} from "node:path";
 
 export type Mode = "off" | "watch" | "plan" | "steer";
 export const MODES: readonly Mode[] = ["off", "watch", "plan", "steer"];
@@ -191,13 +192,51 @@ export function loadConfig(path = configPath()): Loaded {
 	}
 }
 
+export interface SaveConfigResult {
+	ok: boolean;
+	error?: string;
+}
+
 /** Write a partial update, preserving unknown and unchanged keys already in the file. */
-export function saveConfig(patch: Partial<Config>, path = configPath()): void {
-	let current: Record<string, unknown> = {};
+export function saveConfig(patch: Partial<Config>, path = configPath()): SaveConfigResult {
+	let target = path;
+	let mode: number | undefined;
 	try {
-		const parsed = JSON.parse(fs.readFileSync(path, "utf8"));
-		if (isObj(parsed)) current = parsed;
-	} catch {}
-	fs.mkdirSync(dirname(path), {recursive: true});
-	fs.writeFileSync(path, `${JSON.stringify({...current, ...patch}, null, 2)}\n`);
+		target = fs.realpathSync(path);
+		mode = fs.statSync(target).mode & 0o7777;
+	} catch (e) {
+		if ((e as any)?.code !== "ENOENT") return {ok: false, error: "config file could not be read"};
+	}
+	let text: string | undefined;
+	try {
+		text = fs.readFileSync(target, "utf8");
+	} catch (e) {
+		if ((e as any)?.code !== "ENOENT") return {ok: false, error: "config file could not be read"};
+	}
+	let current: Record<string, unknown> = {};
+	if (text !== undefined) {
+		try {
+			const parsed = JSON.parse(text);
+			if (!isObj(parsed)) return {ok: false, error: "config file is not a JSON object"};
+			current = parsed;
+		} catch {
+			return {ok: false, error: "config file is not valid JSON"};
+		}
+	}
+	let temp: string | undefined;
+	try {
+		fs.mkdirSync(dirname(target), {recursive: true});
+		temp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+		fs.writeFileSync(temp, `${JSON.stringify({...current, ...patch}, null, 2)}\n`, {flag: "wx"});
+		if (mode !== undefined) fs.chmodSync(temp, mode);
+		fs.renameSync(temp, target);
+		return {ok: true};
+	} catch {
+		if (temp) {
+			try {
+				fs.unlinkSync(temp);
+			} catch {}
+		}
+		return {ok: false, error: "config file could not be written"};
+	}
 }

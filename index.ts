@@ -492,10 +492,12 @@ export default async function superego(pi: ExtensionAPI) {
 				const m = splitModel(arg);
 				if (!m) return "superego: model must be provider/model-id";
 				if (ctx?.modelRegistry?.find && !ctx.modelRegistry.find(m.provider, m.id)) return `superego: model not found: ${arg}`;
-				saveConfig({model: arg});
+				const saved = saveConfig({model: arg});
 				config = {...config, model: arg};
 				setStatus(ctx);
-				return `superego: overseer set to ${arg} (saved)`;
+				return saved.ok
+					? `superego: overseer set to ${arg} (saved)`
+					: `superego: overseer set to ${arg} for this session; config not saved: ${saved.error}`;
 			}
 			case "goal": {
 				if (!arg) return `superego goal:\n${goalText(state) || "(none captured yet)"}`;
