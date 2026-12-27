@@ -523,6 +523,18 @@ describe("/superego command", () => {
 		expect(await ext.command("watch", ctx)).toBe("superego: off → watch");
 	});
 
+	test("model: an unparseable config is preserved and reported", async () => {
+		const {ext, ctx} = await setup({});
+		const path = join(dir, "superego.json");
+		const broken = "{not json";
+		fs.writeFileSync(path, broken);
+		const answer = await ext.command("model cloud/overseer", ctx);
+		expect(answer).toContain("cloud/overseer");
+		expect(answer).toContain("not saved");
+		expect(ext.config.model).toBe("cloud/overseer");
+		expect(fs.readFileSync(path, "utf8")).toBe(broken);
+	});
+
 	test("goal: show, replace, persisted as an entry", async () => {
 		const {ext, ctx, p} = await setup();
 		expect(await ext.command("goal", ctx)).toBe("superego goal:\nFix the parser");

@@ -84,8 +84,23 @@ describe("load and save", () => {
 		expect(config.maxSteers).toBe(2);
 	});
 
+	test("missing file is created", () => {
+		const missing = join(dir, "missing", "config.json");
+		const result = saveConfig({model: "a/b"}, missing);
+		expect(result).toMatchObject({ok: true});
+		expect(JSON.parse(fs.readFileSync(missing, "utf8"))).toEqual({model: "a/b"});
+	});
+
 	test("unparseable file falls back with a warning", () => {
 		fs.writeFileSync(path, "{nope");
 		expect(loadConfig(path).warnings).toEqual(["<unparseable json>"]);
+	});
+
+	test("unparseable file is preserved and save is refused", () => {
+		const broken = "{nope";
+		fs.writeFileSync(path, broken);
+		const result = saveConfig({model: "a/b"}, path);
+		expect(result).toMatchObject({ok: false});
+		expect(fs.readFileSync(path, "utf8")).toBe(broken);
 	});
 });
