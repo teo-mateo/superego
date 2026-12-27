@@ -1,6 +1,6 @@
 {
   "model": "your-provider/your-model",
-  "mode": "off",
+  "defaultMode": "off",
   "showVerdicts": "steers",
   "triggers": {
     "cadence": 6
