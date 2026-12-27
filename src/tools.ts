@@ -3,10 +3,8 @@
 // anything but git plumbing. Every path stays inside cwd (symlinks resolved), redactPaths
 // matches are refused, and every result is redacted and capped.
 
-import {isAbsolute} from "node:path";
-
 import {redactText, touchesRedactedPath} from "./digest.ts";
-import {git, readText, resolveUntrackedFile, resolveWorkspacePath, untrackedFileLabel} from "./workspace.ts";
+import {git, gitExcludes, readText, resolveUntrackedFile, resolveWorkspacePath, untrackedFileLabel} from "./workspace.ts";
 
 export const TOOL_RESULT_CHARS = 8000;
 const READ_DEFAULT_LINES = 300;
@@ -110,10 +108,6 @@ function dropRedacted(env: ToolEnv, lines: string[], pathOf: (l: string) => stri
 
 const pathspec = (glob: unknown): string[] => (typeof glob === "string" && glob.trim() ? [`:(glob)${glob.trim().replace(/^\.?\//, "")}`] : []);
 
-function excludes(env: ToolEnv): string[] {
-	return env.redactPaths.filter((g) => !g.startsWith("~") && !isAbsolute(g)).map((g) => `:(exclude,glob)${g}`);
-}
-
 function readFile(env: ToolEnv, a: Record<string, any>): ToolOutput {
 	const c = confine(env, a.path);
 	if ("error" in c) return fail(c.error);
@@ -148,7 +142,7 @@ function readFile(env: ToolEnv, a: Record<string, any>): ToolOutput {
 
 function grep(env: ToolEnv, a: Record<string, any>): ToolOutput {
 	if (typeof a.pattern !== "string" || !a.pattern) return fail("pattern is required");
-	const args = ["grep", "-n", "-I", "-E", "--untracked", "--no-color", ...(a.ignoreCase ? ["-i"] : []), "-e", a.pattern, "--", ...pathspec(a.glob), ...excludes(env)];
+	const args = ["grep", "-n", "-I", "-E", "--untracked", "--no-color", ...(a.ignoreCase ? ["-i"] : []), "-e", a.pattern, "--", ...pathspec(a.glob), ...gitExcludes(env.cwd, env.redactPaths)];
 	const raw = git(env.cwd, args);
 	if (raw === undefined || !raw.trim()) return {text: "no matches (or the pattern is not a valid extended regex)", isError: false};
 	const all = dropRedacted(env, raw.split("\n").filter(Boolean), (l) => l.split(":")[0]);
@@ -169,13 +163,13 @@ function listFiles(env: ToolEnv, a: Record<string, any>): ToolOutput {
 
 function diff(env: ToolEnv, a: Record<string, any>): ToolOutput {
 	if (!env.base) return fail("no base commit (not a git repository)");
-	let spec = [".", ...excludes(env)];
+	let spec = [".", ...gitExcludes(env.cwd, env.redactPaths)];
 	let rel: string | undefined;
 	if (a.path !== undefined && a.path !== "") {
 		const c = confine(env, a.path);
 		if ("error" in c) return fail(c.error);
 		rel = c.rel;
-		spec = [c.rel, ...excludes(env)];
+		spec = [c.rel, ...gitExcludes(env.cwd, env.redactPaths)];
 	}
 	const max = env.resultChars ?? TOOL_RESULT_CHARS;
 	const untrackedSpec = rel ? [rel] : ["."];
