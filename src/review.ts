@@ -159,6 +159,7 @@ export interface ChatResult {
  * rebuild; the caller writes `data` to the session.
  */
 export async function runChat(state: State, config: Config, input: {text: string; contextWindow?: number}, call: CallOverseer): Promise<ChatResult> {
+	const turn = state.turn;
 	const pendingTurns = state.pending.length;
 	const budget = budgetChars(input.contextWindow, config.maxTokens, SYSTEM_PROMPT);
 	const fitted = fitRequest(
@@ -166,7 +167,7 @@ export async function runChat(state: State, config: Config, input: {text: string
 		{
 			review: exchangeCount(state.conversation) + 1,
 			fromTurn: state.lastExchangeTurn + 1,
-			turn: state.turn,
+			turn,
 			trigger: "chat",
 			fired: [],
 			steersGiven: state.steers + state.nudges,
@@ -183,7 +184,7 @@ export async function runChat(state: State, config: Config, input: {text: string
 	const error = r.error ?? (answer ? undefined : "empty reply");
 	const data: ChatEntry = {
 		kind: "chat",
-		turn: state.turn,
+		turn,
 		text: input.text.trim(),
 		request: fitted.request,
 		reply: reply || undefined,
@@ -199,7 +200,7 @@ export async function runChat(state: State, config: Config, input: {text: string
 	const requestTokens = u ? (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) : undefined;
 	const audit: Record<string, unknown> = {
 		kind: "chat",
-		turn: state.turn,
+		turn,
 		pendingTurns,
 		requestChars: conversationChars(fitted.messages) + SYSTEM_PROMPT.length,
 		requestTokens,

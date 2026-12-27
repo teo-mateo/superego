@@ -99,6 +99,43 @@ describe("chat in state", () => {
 		expect(seen.some((m) => m.text.includes("only steer on loops from now on"))).toBe(true);
 	});
 
+	test("turns finished during a chat stay pending for the next review", async () => {
+		const s = setup(1);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		let chatRequest = "";
+		const chatting = runChat(s, DEFAULTS, {text: "hello"}, async (_p, m) => {
+			chatRequest = m.at(-1)!.text;
+			await gate;
+			return {text: "Understood.", ms: 1, costUsd: 0};
+		});
+		recordTurn(s, {content: [{type: "text", text: "t2"}]}, [], D);
+		release();
+		const r = await chatting;
+		expect(r.data.turn).toBe(1);
+		expect(chatRequest).toContain("--- turn 1 ---");
+		expect(chatRequest).not.toContain("--- turn 2 ---");
+		expect(s.pending.map((p) => p.turn)).toEqual([2]);
+		expect(s.lastExchangeTurn).toBe(1);
+
+		const branch = [
+			{type: "message", message: {role: "user", content: "Fix the parser"}},
+			{type: "message", message: {role: "assistant", content: [{type: "text", text: "t1"}]}},
+			{type: "message", message: {role: "assistant", content: [{type: "text", text: "t2"}]}},
+			{type: "custom", customType: CUSTOM_TYPE, data: r.data},
+		];
+		const rebuilt = rebuildState(branch, D);
+		expect(rebuilt.pending).toEqual(s.pending);
+		expect(conversationHash(rebuilt.conversation)).toBe(conversationHash(s.conversation));
+
+		let nextRequest = "";
+		await runReview(s, DEFAULTS, {trigger: "cadence", fired: ["cadence"], mode: "watch"}, async (_p, m) => {
+			nextRequest = m.at(-1)!.text;
+			return {text: '{"action":"continue","confidence":0.8,"reason":"ok","notes":"n"}', ms: 1, costUsd: 0};
+		});
+		expect(nextRequest).toContain("--- turn 2 ---");
+	});
+
 	test("a failed chat is kept for the panel but adds no exchange; the turns wait for the next review", async () => {
 		const s = setup();
 		const r = await runChat(s, DEFAULTS, {text: "hello"}, async () => ({text: "", ms: 1, costUsd: 0, error: "timeout after 120000 ms"}));
