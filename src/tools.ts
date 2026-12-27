@@ -3,11 +3,10 @@
 // anything but git plumbing. Every path stays inside cwd (symlinks resolved), redactPaths
 // matches are refused, and every result is redacted and capped.
 
-import {realpathSync} from "node:fs";
-import {isAbsolute, relative, resolve, sep} from "node:path";
+import {isAbsolute} from "node:path";
 
 import {redactText, touchesRedactedPath} from "./digest.ts";
-import {git, readText} from "./workspace.ts";
+import {git, readText, resolveUntrackedFile, resolveWorkspacePath, untrackedFileLabel} from "./workspace.ts";
 
 export const TOOL_RESULT_CHARS = 8000;
 const READ_DEFAULT_LINES = 300;
@@ -62,7 +61,7 @@ export const READ_TOOLS: ToolDef[] = [
 	{
 		name: "diff",
 		description:
-			"What the worker changed since the session started: the whole diff, one file's diff, or with stat=true only the list of changed files. New untracked files are shown in full.",
+			"What the worker changed since the session started: the whole diff, one file's diff, or with stat=true only the list of changed files. New untracked files are shown; refused links are named without being read.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -96,24 +95,9 @@ function cap(text: string, max: number, hint = ""): string {
 /** A workspace-relative path for `p`, or an error: outside cwd (after symlinks) or redacted. */
 function confine(env: ToolEnv, p: unknown): {rel: string; abs: string} | {error: string} {
 	if (typeof p !== "string" || !p.trim()) return {error: "path is required"};
-	const root = safeReal(env.cwd) ?? resolve(env.cwd);
-	const abs = resolve(root, p.trim());
-	const real = safeReal(abs) ?? abs;
-	const inside = (x: string) => x === root || x.startsWith(root + sep);
-	if (!inside(abs) || !inside(real)) return {error: `refused: ${p} is outside the workspace`};
-	const rel = relative(root, real) || ".";
-	if (touchesRedactedPath("read", {path: rel}, env.redactPaths, root) || touchesRedactedPath("read", {path: abs}, env.redactPaths, root)) {
-		return {error: `refused: ${p} matches redactPaths`};
-	}
-	return {rel, abs: real};
-}
-
-function safeReal(p: string): string | undefined {
-	try {
-		return realpathSync(p);
-	} catch {
-		return undefined;
-	}
+	const result = resolveWorkspacePath(env.cwd, p.trim(), env.redactPaths);
+	if (!result.ok) return {error: `refused: ${p} ${result.reason}`};
+	return {rel: result.rel, abs: result.abs};
 }
 
 /** Drop output lines whose leading path is redacted (grep, list_files, diff --stat). */
@@ -194,16 +178,21 @@ function diff(env: ToolEnv, a: Record<string, any>): ToolOutput {
 		spec = [c.rel, ...excludes(env)];
 	}
 	const max = env.resultChars ?? TOOL_RESULT_CHARS;
-	const untracked = dropRedacted(env, (git(env.cwd, ["ls-files", "--others", "--exclude-standard", "--", ...spec]) ?? "").split("\n").filter(Boolean), (l) => l);
+	const untrackedSpec = rel ? [rel] : ["."];
+	const untracked = (git(env.cwd, ["ls-files", "--others", "--exclude-standard", "--", ...untrackedSpec]) ?? "").split("\n").filter(Boolean).flatMap((f) => {
+		const file = resolveUntrackedFile(env.cwd, f, env.redactPaths);
+		return file ? [file] : [];
+	});
 	if (a.stat) {
 		const stat = git(env.cwd, ["diff", "--stat=200", env.base, "--", ...spec])?.trim() ?? "";
-		const parts = [stat, untracked.length ? `New untracked files:\n${untracked.join("\n")}` : ""].filter(Boolean);
+		const parts = [stat, untracked.length ? `New untracked files:\n${untracked.map(untrackedFileLabel).join("\n")}` : ""].filter(Boolean);
 		return {text: cap(parts.join("\n\n") || "no changes", max), isError: false};
 	}
 	const body = git(env.cwd, ["diff", "--no-color", "--no-ext-diff", env.base, "--", ...spec])?.trim() ?? "";
-	const news = untracked.map((f) => {
-		const t = readText(resolve(env.cwd, f));
-		return t === undefined ? `+++ new file ${f} (binary or too large)` : `+++ new file ${f}\n${t}`;
+	const news = untracked.map((entry) => {
+		if (entry.refusal) return `+++ new file ${untrackedFileLabel(entry)}`;
+		const t = readText(entry.abs);
+		return t === undefined ? `+++ new file ${entry.file} (binary or too large)` : `+++ new file ${entry.file}\n${t}`;
 	});
 	const text = [body, ...news].filter(Boolean).join("\n\n");
 	if (!text) return {text: rel ? `no changes in ${rel}` : "no changes", isError: false};

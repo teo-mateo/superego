@@ -3,9 +3,9 @@
 // fails soft (returns nothing) so a non-git folder or a slow disk cannot break a session.
 
 import {execFileSync} from "node:child_process";
-import {readFileSync, statSync} from "node:fs";
+import {lstatSync, readFileSync, realpathSync, statSync} from "node:fs";
 import {homedir} from "node:os";
-import {isAbsolute, resolve} from "node:path";
+import {isAbsolute, relative, resolve, sep} from "node:path";
 
 import {type AttachedFile, MAX_REFERENCED, REFERENCED_CHARS} from "./brief.ts";
 import {elideMiddle, redactText, touchesRedactedPath} from "./digest.ts";
@@ -22,6 +22,54 @@ export function git(cwd: string, args: string[], maxBuffer = 16 * 1024 * 1024): 
 }
 
 const redacted = (path: string, cwd: string, globs: string[]) => touchesRedactedPath("read", {path}, globs, cwd);
+
+function safeReal(p: string): string | undefined {
+	try {
+		return realpathSync(p);
+	} catch {
+		return undefined;
+	}
+}
+
+function isSymlink(p: string): boolean {
+	try {
+		return lstatSync(p).isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
+export type WorkspacePathResult =
+	| {ok: true; rel: string; abs: string}
+	| {ok: false; reason: "outside the workspace" | "matches redactPaths"; symlink: boolean};
+
+export type UntrackedFile =
+	| {file: string; abs: string; refusal?: never}
+	| {file: string; refusal: string; abs?: never};
+
+/** Resolve a file without following a link outside cwd or into a redacted target. */
+export function resolveWorkspacePath(cwd: string, p: string, globs: string[]): WorkspacePathResult {
+	const root = safeReal(cwd) ?? resolve(cwd);
+	const abs = resolve(root, p);
+	const real = safeReal(abs) ?? abs;
+	const inside = (x: string) => x === root || x.startsWith(root + sep);
+	const symlink = isSymlink(abs);
+	if (!inside(abs) || !inside(real)) return {ok: false, reason: "outside the workspace", symlink};
+	const rel = relative(root, real) || ".";
+	if (redacted(p, root, globs) || redacted(rel, root, globs) || redacted(real, root, globs)) return {ok: false, reason: "matches redactPaths", symlink};
+	return {ok: true, rel, abs: real};
+}
+
+/** Keep readable files and refused symlinks visible, but never read a refused target. */
+export function resolveUntrackedFile(cwd: string, p: string, globs: string[]): UntrackedFile | undefined {
+	const result = resolveWorkspacePath(cwd, p, globs);
+	if (result.ok) return {file: p, abs: result.abs};
+	return result.symlink ? {file: p, refusal: result.reason} : undefined;
+}
+
+export function untrackedFileLabel(file: UntrackedFile): string {
+	return file.refusal ? `${file.file} (symlink, not read: ${file.refusal})` : file.file;
+}
 
 export function readText(abs: string): string | undefined {
 	try {
@@ -66,7 +114,7 @@ export function gitHead(cwd: string): string | undefined {
 
 /**
  * What changed since `base`: `git diff --stat`, the diff of tracked files, then the content of
- * new untracked files, redacted paths excluded, cut to `cap` characters. Undefined when there is
+ * new untracked files, with refused links named but not read, cut to `cap` characters. Undefined when there is
  * nothing to show or git is unavailable.
  */
 export function workingDiff(cwd: string, base: string, cap: number, globs: string[]): string | undefined {
@@ -75,19 +123,27 @@ export function workingDiff(cwd: string, base: string, cap: number, globs: strin
 	const spec = ["--", ".", ...exclude];
 	const stat = git(cwd, ["diff", "--stat", base, ...spec])?.trim() ?? "";
 	const diff = git(cwd, ["diff", "--no-color", "--no-ext-diff", base, ...spec]) ?? "";
-	const untracked = (git(cwd, ["ls-files", "--others", "--exclude-standard"]) ?? "").split("\n").filter((f) => f && !redacted(f, cwd, globs));
+	const untracked = (git(cwd, ["ls-files", "--others", "--exclude-standard"]) ?? "").split("\n").flatMap((f) => {
+		if (!f) return [];
+		const file = resolveUntrackedFile(cwd, f, globs);
+		return file ? [file] : [];
+	});
 	if (!stat && !diff.trim() && untracked.length === 0) return undefined;
 
 	const parts: string[] = [];
 	if (stat) parts.push(`git diff --stat ${base.slice(0, 12)}:\n${stat}`);
-	if (untracked.length) parts.push(`New untracked files: ${untracked.join(", ")}`);
+	if (untracked.length) parts.push(`New untracked files: ${untracked.map(untrackedFileLabel).join(", ")}`);
 	let body = redactText(diff.trim());
 	const head = parts.join("\n\n");
 	let left = cap - head.length;
 	const newFiles: string[] = [];
-	for (const f of untracked) {
-		const text = readText(resolve(cwd, f));
-		if (text !== undefined) newFiles.push(`+++ new file ${f}\n${redactText(text)}`);
+	for (const entry of untracked) {
+		if (entry.refusal) {
+			newFiles.push(`+++ new file ${untrackedFileLabel(entry)}`);
+			continue;
+		}
+		const text = readText(entry.abs);
+		if (text !== undefined) newFiles.push(`+++ new file ${entry.file}\n${redactText(text)}`);
 	}
 	const rest = newFiles.join("\n\n");
 	// Tracked changes first; new files share what is left.
