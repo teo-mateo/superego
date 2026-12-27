@@ -1,4 +1,4 @@
-import {beforeAll, describe, expect, test} from "bun:test";
+import {afterAll, beforeAll, describe, expect, test} from "bun:test";
 import {execFileSync} from "node:child_process";
 import fs from "node:fs";
 import {homedir, tmpdir} from "node:os";
@@ -30,6 +30,8 @@ describe("absolute and home redactPaths in git output", () => {
 		const home = join(repo, "src", "home.txt");
 		globs = [absolute, `~/${relative(homedir(), home).replaceAll("\\", "/")}`];
 	});
+
+	afterAll(() => fs.rmSync(repo, {recursive: true, force: true}));
 
 	const expectExcluded = (text: string, withContent = true) => {
 		expect(text).not.toContain("absolute.txt");
