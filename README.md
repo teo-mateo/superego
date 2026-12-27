@@ -86,7 +86,7 @@ letting it talk.
 |---|---|
 | `/superego` | Mode, overseer, reviews, steers, nudges, spend, notes |
 | `/superego off\|watch\|plan\|steer` | Change mode for this session |
-| `/superego model <provider/id>` | Set the overseer (saved to the config) |
+| `/superego model [provider/id]` | Set the overseer (saved to the config); with no argument in the TUI, search credentialed models and mark the current one |
 | `/superego goal [text]` | Show the goal the overseer judges against, or replace it |
 | `/superego tell <text>` | Send the overseer a message (the worker does not see it); a review follows at the next turn boundary |
 | `/superego chat [text]` | Ask the overseer something and get its answer now; with no text, opens the panel's chat (see [Chat](#chat)) |
@@ -96,6 +96,11 @@ letting it talk.
 | `/superego why [n]` | Last n verdicts from the audit log |
 | `/superego panel` | Show or hide the live panel |
 | `/superego pause` / `resume` | Stop steering (reviews keep running, as in `watch`) and go back |
+
+In the interactive TUI, `/superego model` without an argument opens a searchable picklist of models
+available with credentials. Enter saves and switches to the chosen model; Esc cancels without changing
+anything. Print and RPC modes keep the text status answer. The explicit `/superego model <provider/id>`
+form continues to work.
 
 The footer shows `sg:steer 7r 1s $0.04` (mode, reviews, steers, spend), plus `paused` while paused.
 

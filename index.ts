@@ -22,6 +22,7 @@ import {COMPLETION_QUESTION, COMPLETION_TOOLS_NOTE, goalMessage, promptMessage, 
 import {briefMessage, briefRequest, parseBrief, rankFiles, referencedPaths} from "./src/brief.ts";
 import {gitHead, readReferenced, repoFiles, workingDiff} from "./src/workspace.ts";
 import {markSteered, runChat, runReview} from "./src/review.ts";
+import {modelPickerComponent} from "./src/model-picker.ts";
 
 export const FLAG = "superego";
 export const ENV = "PI_SUPEREGO";
@@ -473,6 +474,42 @@ export default async function superego(pi: ExtensionAPI) {
 			.join("\n");
 	};
 
+	const modelStatusText = () => `superego: overseer is ${config.model || "(not set)"}`;
+
+	const setOverseer = (arg: string, ctx: any): string => {
+		const m = splitModel(arg);
+		if (!m) return "superego: model must be provider/model-id";
+		if (ctx?.modelRegistry?.find && !ctx.modelRegistry.find(m.provider, m.id)) return `superego: model not found: ${arg}`;
+		const saved = saveConfig({model: arg});
+		config = {...config, model: arg};
+		setStatus(ctx);
+		return saved.ok
+			? `superego: overseer set to ${arg} (saved)`
+			: `superego: overseer set to ${arg} for this session; config not saved: ${saved.error}`;
+	};
+
+	const pickOverseer = async (ctx: any): Promise<string | undefined> => {
+		let models: any[];
+		try {
+			models = await ctx.modelRegistry.getAvailable();
+		} catch {
+			return undefined;
+		}
+		if (!models?.length) return undefined;
+		const ui = tui ?? (await loadTui());
+		try {
+			return await ctx.ui.custom<string | undefined>(async (tuiInstance, theme, keybindings, done) => {
+				if (!ui) {
+					done(undefined);
+					return {render: () => [], invalidate() {}};
+				}
+				return modelPickerComponent(ui, models, config.model, tuiInstance, theme, keybindings, done);
+			});
+		} catch {
+			return undefined;
+		}
+	};
+
 	/** The /superego command, returned as text. Exposed so tests can drive it without a UI. */
 	async function command(args: string, ctx: any): Promise<string> {
 		const trimmed = args.trim();
@@ -488,16 +525,12 @@ export default async function superego(pi: ExtensionAPI) {
 				pausedFrom = undefined;
 				return setMode(ctx, sub, "command");
 			case "model": {
-				if (!arg) return `superego: overseer is ${config.model || "(not set)"}`;
-				const m = splitModel(arg);
-				if (!m) return "superego: model must be provider/model-id";
-				if (ctx?.modelRegistry?.find && !ctx.modelRegistry.find(m.provider, m.id)) return `superego: model not found: ${arg}`;
-				const saved = saveConfig({model: arg});
-				config = {...config, model: arg};
-				setStatus(ctx);
-				return saved.ok
-					? `superego: overseer set to ${arg} (saved)`
-					: `superego: overseer set to ${arg} for this session; config not saved: ${saved.error}`;
+				if (!arg) {
+					if (ctx?.mode !== "tui" || !ctx.ui?.custom) return modelStatusText();
+					const selected = await pickOverseer(ctx);
+					return selected ? setOverseer(selected, ctx) : modelStatusText();
+				}
+				return setOverseer(arg, ctx);
 			}
 			case "goal": {
 				if (!arg) return `superego goal:\n${goalText(state) || "(none captured yet)"}`;
@@ -561,7 +594,7 @@ export default async function superego(pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand("superego", {
-		description: "superego overseer: status, off|watch|plan|steer, model <p/id>, goal [text], tell <msg>, chat [msg], compact [n], reset, review, why [n], panel, pause, resume",
+		description: "superego overseer: status, off|watch|plan|steer, model [p/id] (searchable picklist without argument), goal [text], tell <msg>, chat [msg], compact [n], reset, review, why [n], panel, pause, resume",
 		getArgumentCompletions: (prefix: string) => {
 			const items = SUBCOMMANDS.filter((c) => c.startsWith(prefix.trim())).map((c) => ({value: c, label: c}));
 			return items.length ? items : null;
