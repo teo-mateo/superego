@@ -3,9 +3,9 @@
 // fails soft (returns nothing) so a non-git folder or a slow disk cannot break a session.
 
 import {execFileSync} from "node:child_process";
-import {readFileSync, statSync} from "node:fs";
+import {readFileSync, realpathSync, statSync} from "node:fs";
 import {homedir} from "node:os";
-import {isAbsolute, resolve} from "node:path";
+import {isAbsolute, relative, resolve, sep} from "node:path";
 
 import {type AttachedFile, MAX_REFERENCED, REFERENCED_CHARS} from "./brief.ts";
 import {elideMiddle, redactText, touchesRedactedPath} from "./digest.ts";
@@ -22,6 +22,26 @@ export function git(cwd: string, args: string[], maxBuffer = 16 * 1024 * 1024): 
 }
 
 const redacted = (path: string, cwd: string, globs: string[]) => touchesRedactedPath("read", {path}, globs, cwd);
+
+function safeReal(p: string): string | undefined {
+	try {
+		return realpathSync(p);
+	} catch {
+		return undefined;
+	}
+}
+
+/** Resolve a file without following a link outside cwd or into a redacted target. */
+export function resolveWorkspacePath(cwd: string, p: string, globs: string[]): string | undefined {
+	const root = safeReal(cwd) ?? resolve(cwd);
+	const abs = resolve(root, p);
+	const real = safeReal(abs) ?? abs;
+	const inside = (x: string) => x === root || x.startsWith(root + sep);
+	if (!inside(abs) || !inside(real)) return undefined;
+	const rel = relative(root, real) || ".";
+	if (redacted(p, root, globs) || redacted(rel, root, globs) || redacted(real, root, globs)) return undefined;
+	return real;
+}
 
 export function readText(abs: string): string | undefined {
 	try {
@@ -75,19 +95,23 @@ export function workingDiff(cwd: string, base: string, cap: number, globs: strin
 	const spec = ["--", ".", ...exclude];
 	const stat = git(cwd, ["diff", "--stat", base, ...spec])?.trim() ?? "";
 	const diff = git(cwd, ["diff", "--no-color", "--no-ext-diff", base, ...spec]) ?? "";
-	const untracked = (git(cwd, ["ls-files", "--others", "--exclude-standard"]) ?? "").split("\n").filter((f) => f && !redacted(f, cwd, globs));
+	const untracked = (git(cwd, ["ls-files", "--others", "--exclude-standard"]) ?? "").split("\n").flatMap((f) => {
+		if (!f || redacted(f, cwd, globs)) return [];
+		const abs = resolveWorkspacePath(cwd, f, globs);
+		return abs ? [{file: f, abs}] : [];
+	});
 	if (!stat && !diff.trim() && untracked.length === 0) return undefined;
 
 	const parts: string[] = [];
 	if (stat) parts.push(`git diff --stat ${base.slice(0, 12)}:\n${stat}`);
-	if (untracked.length) parts.push(`New untracked files: ${untracked.join(", ")}`);
+	if (untracked.length) parts.push(`New untracked files: ${untracked.map((x) => x.file).join(", ")}`);
 	let body = redactText(diff.trim());
 	const head = parts.join("\n\n");
 	let left = cap - head.length;
 	const newFiles: string[] = [];
-	for (const f of untracked) {
-		const text = readText(resolve(cwd, f));
-		if (text !== undefined) newFiles.push(`+++ new file ${f}\n${redactText(text)}`);
+	for (const {file, abs} of untracked) {
+		const text = readText(abs);
+		if (text !== undefined) newFiles.push(`+++ new file ${file}\n${redactText(text)}`);
 	}
 	const rest = newFiles.join("\n\n");
 	// Tracked changes first; new files share what is left.

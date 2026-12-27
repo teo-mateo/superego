@@ -7,7 +7,7 @@ import {realpathSync} from "node:fs";
 import {isAbsolute, relative, resolve, sep} from "node:path";
 
 import {redactText, touchesRedactedPath} from "./digest.ts";
-import {git, readText} from "./workspace.ts";
+import {git, readText, resolveWorkspacePath} from "./workspace.ts";
 
 export const TOOL_RESULT_CHARS = 8000;
 const READ_DEFAULT_LINES = 300;
@@ -194,16 +194,19 @@ function diff(env: ToolEnv, a: Record<string, any>): ToolOutput {
 		spec = [c.rel, ...excludes(env)];
 	}
 	const max = env.resultChars ?? TOOL_RESULT_CHARS;
-	const untracked = dropRedacted(env, (git(env.cwd, ["ls-files", "--others", "--exclude-standard", "--", ...spec]) ?? "").split("\n").filter(Boolean), (l) => l);
+	const untracked = dropRedacted(env, (git(env.cwd, ["ls-files", "--others", "--exclude-standard", "--", ...spec]) ?? "").split("\n").filter(Boolean), (l) => l).flatMap((f) => {
+		const abs = resolveWorkspacePath(env.cwd, f, env.redactPaths);
+		return abs ? [{file: f, abs}] : [];
+	});
 	if (a.stat) {
 		const stat = git(env.cwd, ["diff", "--stat=200", env.base, "--", ...spec])?.trim() ?? "";
-		const parts = [stat, untracked.length ? `New untracked files:\n${untracked.join("\n")}` : ""].filter(Boolean);
+		const parts = [stat, untracked.length ? `New untracked files:\n${untracked.map((x) => x.file).join("\n")}` : ""].filter(Boolean);
 		return {text: cap(parts.join("\n\n") || "no changes", max), isError: false};
 	}
 	const body = git(env.cwd, ["diff", "--no-color", "--no-ext-diff", env.base, "--", ...spec])?.trim() ?? "";
-	const news = untracked.map((f) => {
-		const t = readText(resolve(env.cwd, f));
-		return t === undefined ? `+++ new file ${f} (binary or too large)` : `+++ new file ${f}\n${t}`;
+	const news = untracked.map(({file, abs}) => {
+		const t = readText(abs);
+		return t === undefined ? `+++ new file ${file} (binary or too large)` : `+++ new file ${file}\n${t}`;
 	});
 	const text = [body, ...news].filter(Boolean).join("\n\n");
 	if (!text) return {text: rel ? `no changes in ${rel}` : "no changes", isError: false};
