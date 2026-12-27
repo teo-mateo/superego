@@ -31,6 +31,41 @@ function safeReal(p: string): string | undefined {
 	}
 }
 
+function outside(root: string, p: string): boolean {
+	const rel = relative(root, p);
+	return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+}
+
+/** Git pathspec exclusions for redactPaths, expressed relative to the invocation cwd. */
+export function gitExcludes(cwd: string, globs: string[]): string[] {
+	if (!globs.length) return [];
+	if (globs.every((g) => !g.startsWith("~") && !isAbsolute(g))) return globs.filter(Boolean).map((g) => `:(exclude,glob)${g}`);
+	const rootLine = git(cwd, ["rev-parse", "--show-toplevel"])?.trim();
+	if (!rootLine) return [];
+	const repoRoot = safeReal(rootLine) ?? resolve(rootLine);
+	const root = safeReal(cwd) ?? resolve(cwd);
+	const home = safeReal(homedir()) ?? homedir();
+	let files: string[] | undefined;
+	const matchingFiles = (glob: string): string[] => {
+		const all = (files ??= (git(cwd, ["ls-files", "--cached", "--others", "--exclude-standard", "--full-name", "--", "."]) ?? "").split("\n").filter(Boolean));
+		return all.flatMap((file) => {
+			const abs = resolve(repoRoot, file);
+			const rel = relative(root, abs);
+			if (!touchesRedactedPath("read", {path: rel, file_path: abs}, [glob], root, home)) return [];
+			return [`:(exclude,glob)${rel.split(sep).join("/") || "."}`];
+		});
+	};
+	return globs.flatMap((glob) => {
+		if (!glob) return [];
+		if (!glob.startsWith("~") && !isAbsolute(glob)) return [`:(exclude,glob)${glob}`];
+		const expanded = glob === "~" ? home : glob.startsWith("~/") ? `${home}/${glob.slice(2)}` : glob;
+		const abs = isAbsolute(expanded) ? expanded : resolve(root, expanded);
+		if (outside(repoRoot, abs)) return matchingFiles(glob);
+		const rel = relative(root, abs);
+		return [`:(exclude,glob)${rel.split(sep).join("/") || "."}`];
+	});
+}
+
 function isSymlink(p: string): boolean {
 	try {
 		return lstatSync(p).isSymbolicLink();
@@ -119,7 +154,7 @@ export function gitHead(cwd: string): string | undefined {
  */
 export function workingDiff(cwd: string, base: string, cap: number, globs: string[]): string | undefined {
 	if (cap <= 0) return undefined;
-	const exclude = globs.filter((g) => !g.startsWith("~") && !isAbsolute(g)).map((g) => `:(exclude,glob)${g}`);
+	const exclude = gitExcludes(cwd, globs);
 	const spec = ["--", ".", ...exclude];
 	const stat = git(cwd, ["diff", "--stat", base, ...spec])?.trim() ?? "";
 	const diff = git(cwd, ["diff", "--no-color", "--no-ext-diff", base, ...spec]) ?? "";
