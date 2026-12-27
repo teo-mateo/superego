@@ -641,7 +641,9 @@ export default async function superego(pi: ExtensionAPI) {
 		const picked = rankFiles(repo.files, [prompt, ...files.map((f) => f.text)].join("\n"));
 		const tools = readTools(["list_files", "grep", "read_file"]);
 		const request = briefRequest(files, picked, repo.total, !!tools);
-		const history = state.conversation.length ? state.conversation : [{role: "user" as const, text: goalMessage(prompt.trim())}];
+		const history = state.goalBase
+			? state.conversation
+			: [{role: "user" as const, text: goalMessage(prompt.trim())}, ...state.conversation];
 		const r = await judge(ctx.modelRegistry, config.model, SYSTEM_PROMPT, [...history, {role: "user", text: request}], {
 			timeoutMs: config.timeoutMs,
 			maxTokens: config.maxTokens,
