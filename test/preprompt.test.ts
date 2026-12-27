@@ -5,6 +5,7 @@ import {join} from "node:path";
 
 import superego from "../index.ts";
 import {DIGEST_DEFAULTS} from "../src/digest.ts";
+import {promptMessage} from "../src/prompt.ts";
 import {rebuildState} from "../src/state.ts";
 
 const firstPrompt = "FIRST_GOAL do it";
@@ -74,7 +75,9 @@ describe("pre-prompt commands and the first brief", () => {
 		test(`${command} keeps the goal, brief, and rebuild consistent`, async () => {
 			const {ext, briefRequests, rebuilt} = await scenario(command);
 			const expectedGoal = command === "goal" ? "EXPLICIT_GOAL" : firstPrompt;
-			expect(JSON.stringify(briefRequests[0])).toContain(expectedGoal);
+			const request = JSON.stringify(briefRequests[0]);
+			expect(request).toContain(expectedGoal);
+			if (command === "goal") expect(briefRequests[0].some((m: any) => m.content === promptMessage(firstPrompt, 1))).toBe(true);
 			expect(ext.state.goalBase).toBe(expectedGoal);
 			expect(ext.state.goalLater).toEqual(command === "goal" ? [firstPrompt] : []);
 			expect(ext.state.brief?.inserted).toBe(true);

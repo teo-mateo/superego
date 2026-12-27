@@ -18,7 +18,7 @@ import {type SteerDetails, steerBlock, verdictCard} from "./src/render.ts";
 import {addHumanNote, addPrompt, applyEntry, compactConversation, CUSTOM_TYPE, type EntryData, goalText, newState, promptText, rebuildState, recordTurn, setGoal, type State} from "./src/state.ts";
 import {evaluateTriggers, TRIGGER_EXTRAS, type Trigger} from "./src/triggers.ts";
 import {decide} from "./src/policy.ts";
-import {COMPLETION_QUESTION, COMPLETION_TOOLS_NOTE, goalMessage, SYSTEM_PROMPT} from "./src/prompt.ts";
+import {COMPLETION_QUESTION, COMPLETION_TOOLS_NOTE, goalMessage, promptMessage, SYSTEM_PROMPT} from "./src/prompt.ts";
 import {briefMessage, briefRequest, parseBrief, rankFiles, referencedPaths} from "./src/brief.ts";
 import {gitHead, readReferenced, repoFiles, workingDiff} from "./src/workspace.ts";
 import {markSteered, runChat, runReview} from "./src/review.ts";
@@ -641,9 +641,15 @@ export default async function superego(pi: ExtensionAPI) {
 		const picked = rankFiles(repo.files, [prompt, ...files.map((f) => f.text)].join("\n"));
 		const tools = readTools(["list_files", "grep", "read_file"]);
 		const request = briefRequest(files, picked, repo.total, !!tools);
-		const history = state.goalBase
-			? state.conversation
-			: [{role: "user" as const, text: goalMessage(prompt.trim())}, ...state.conversation];
+		const promptText = prompt.trim();
+		let history = state.conversation;
+		if (!state.goalBase) {
+			history = [{role: "user", text: goalMessage(promptText)}, ...state.conversation];
+		} else {
+			const later = promptMessage(promptText, state.turn + 1);
+			const recorded = state.goalLater.includes(promptText) || state.conversation.some((m) => m.text === goalMessage(promptText) || m.text === later);
+			if (!recorded) history = [...state.conversation, {role: "user", text: later}];
+		}
 		const r = await judge(ctx.modelRegistry, config.model, SYSTEM_PROMPT, [...history, {role: "user", text: request}], {
 			timeoutMs: config.timeoutMs,
 			maxTokens: config.maxTokens,
