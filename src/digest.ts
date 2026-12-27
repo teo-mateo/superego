@@ -76,7 +76,7 @@ const SECRET_PATTERNS: [RegExp, string][] = [
 	[/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]+:[^\s/@]+@/gi, "$1[redacted]@"],
 	// NAME=value / NAME: value where NAME looks like a credential.
 	[
-		/^(\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIALS?|AUTH)[A-Za-z0-9_.-]*\s*[=:]\s*)(?!\[redacted)\S.*$/gim,
+		/^((?:[-+ ]|\d+\t|.*?:\d+:)?\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIALS?|AUTH)[A-Za-z0-9_.-]*\s*[=:]\s*)(?!\[redacted)\S.*$/gim,
 		"$1[redacted]",
 	],
 	// "api_key": "value" in JSON / YAML-ish text.
