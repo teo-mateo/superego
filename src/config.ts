@@ -199,9 +199,17 @@ export interface SaveConfigResult {
 
 /** Write a partial update, preserving unknown and unchanged keys already in the file. */
 export function saveConfig(patch: Partial<Config>, path = configPath()): SaveConfigResult {
+	let target = path;
+	let mode: number | undefined;
+	try {
+		target = fs.realpathSync(path);
+		mode = fs.statSync(target).mode & 0o7777;
+	} catch (e) {
+		if ((e as any)?.code !== "ENOENT") return {ok: false, error: "config file could not be read"};
+	}
 	let text: string | undefined;
 	try {
-		text = fs.readFileSync(path, "utf8");
+		text = fs.readFileSync(target, "utf8");
 	} catch (e) {
 		if ((e as any)?.code !== "ENOENT") return {ok: false, error: "config file could not be read"};
 	}
@@ -217,10 +225,11 @@ export function saveConfig(patch: Partial<Config>, path = configPath()): SaveCon
 	}
 	let temp: string | undefined;
 	try {
-		fs.mkdirSync(dirname(path), {recursive: true});
-		temp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+		fs.mkdirSync(dirname(target), {recursive: true});
+		temp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
 		fs.writeFileSync(temp, `${JSON.stringify({...current, ...patch}, null, 2)}\n`, {flag: "wx"});
-		fs.renameSync(temp, path);
+		if (mode !== undefined) fs.chmodSync(temp, mode);
+		fs.renameSync(temp, target);
 		return {ok: true};
 	} catch {
 		if (temp) {

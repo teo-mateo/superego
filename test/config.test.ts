@@ -91,6 +91,31 @@ describe("load and save", () => {
 		expect(JSON.parse(fs.readFileSync(missing, "utf8"))).toEqual({model: "a/b"});
 	});
 
+	test("save follows a symlink instead of replacing it", () => {
+		const target = join(dir, "symlink-target.json");
+		const link = join(dir, "symlink-config.json");
+		fs.writeFileSync(target, JSON.stringify({future: 1}));
+		fs.symlinkSync("symlink-target.json", link);
+		const result = saveConfig({model: "a/b"}, link);
+		expect(result).toMatchObject({ok: true});
+		expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+		expect(JSON.parse(fs.readFileSync(target, "utf8"))).toEqual({future: 1, model: "a/b"});
+	});
+
+	test("save preserves the existing file mode", () => {
+		const privatePath = join(dir, "private.json");
+		const previousUmask = process.umask(0o022);
+		try {
+			fs.writeFileSync(privatePath, JSON.stringify({future: 1}), {mode: 0o600});
+			fs.chmodSync(privatePath, 0o600);
+			const result = saveConfig({model: "a/b"}, privatePath);
+			expect(result).toMatchObject({ok: true});
+			expect(fs.statSync(privatePath).mode & 0o777).toBe(0o600);
+		} finally {
+			process.umask(previousUmask);
+		}
+	});
+
 	test("unparseable file falls back with a warning", () => {
 		fs.writeFileSync(path, "{nope");
 		expect(loadConfig(path).warnings).toEqual(["<unparseable json>"]);
