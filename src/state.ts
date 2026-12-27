@@ -162,9 +162,11 @@ function addTimeline(s: State, data: Extract<EntryData, {kind: "brief" | "review
 export function addPrompt(s: State, prompt: string): void {
 	const p = prompt.trim();
 	if (!p) return;
-	if (!s.goalBase && s.conversation.length === 0) {
+	if (!s.goalBase) {
 		s.goalBase = p;
-		s.conversation.push({role: "user", text: goalMessage(p)});
+		const message: ConvMessage = {role: "user", text: goalMessage(p)};
+		if (s.turn === 0) s.conversation.unshift(message);
+		else s.conversation.push(message);
 		insertBrief(s);
 	} else {
 		s.goalLater.push(p);
@@ -174,9 +176,13 @@ export function addPrompt(s: State, prompt: string): void {
 
 /** Replace the goal (/superego goal <text>). Earlier prompts stop counting. */
 export function setGoal(s: State, text: string): void {
+	const first = !s.goalBase;
 	s.goalBase = text.trim();
 	s.goalLater = [];
-	s.conversation.push({role: "user", text: goalReplacedMessage(s.goalBase, s.turn)});
+	const message: ConvMessage = {role: "user", text: goalReplacedMessage(s.goalBase, s.turn)};
+	if (first && s.turn === 0) s.conversation.unshift(message);
+	else s.conversation.push(message);
+	insertBrief(s);
 }
 
 /** A message from the human to the overseer (/superego tell <text>). The goal is unchanged. */
@@ -228,9 +234,9 @@ function addFeatures(s: State, f: TurnFeatures): void {
 	if (f.wrote) s.lastWriteTurn = f.turn;
 }
 
-/** Put the brief exchange after the goal message, whichever of the two was recorded first. */
+/** Put the brief exchange after the goal and any pre-prompt messages, whichever was recorded first. */
 function insertBrief(s: State): void {
-	if (!s.brief || s.brief.inserted || s.conversation.length !== 1) return;
+	if (!s.brief || s.brief.inserted || !s.goalBase) return;
 	s.conversation.push({role: "user", text: s.brief.request}, {role: "assistant", text: s.brief.reply});
 	s.brief.inserted = true;
 }
